@@ -1,0 +1,28 @@
+# Third-party licences
+
+| Part | Licence | Notes |
+|---|---|---|
+| MediaPipe 0.10.14 (face tracking + bundled models) | Apache 2.0 | Free for personal and commercial use |
+| OpenCV (opencv-contrib-python) | Apache 2.0 | |
+| NumPy, SciPy | BSD | |
+| PySide6 / Qt | LGPL-3.0 | OK to use; if you sell the app, allow users to replace the Qt libraries (normal pip install does this) |
+| sounddevice / PortAudio | MIT | |
+| pyvirtualcam | GPL-2.0 | **Important if you sell or share the app**: GPL code means you must also share MirrorCall's source under GPL, or replace this part before selling. Fine for personal use. |
+| psutil | BSD | |
+| aiohttp (call server) | Apache 2.0 | |
+| cryptography | Apache 2.0 / BSD | |
+| OBS Studio 32.2.2 (official, unmodified installer, bundled in MirrorCall-Setup) | GPL-2.0 | Installed separately by MirrorCall-Setup only if missing. Source: see "OBS Studio source" below |
+| VB-CABLE (separate install) | Donationware | Free for personal use; check vb-audio.com for commercial terms |
+| Sample face `mirrorcall/assets/sample_face.jpg` | Public domain | NASA portrait of astronaut Eileen Collins (via scikit-image). Used only for tests and the benchmark. |
+
+Cloud Face (server side, runs on your GPU): LivePortrait - code and weights MIT. Its InsightFace
+face detector (non-commercial licence) is NOT used: MirrorCall crops faces with MediaPipe instead.
+`mirrorcall/assets/cloud_mask.png` is LivePortrait's paste-back mask (MIT).
+
+## OBS Studio source
+
+MirrorCall-Setup includes the official, unmodified OBS Studio installer, published by the OBS
+Project (https://obsproject.com) under the GNU General Public License v2. The complete source
+code for that exact version is at https://github.com/obsproject/obs-studio (tag for the bundled
+version). On request, MirrorCall will also supply a copy of that source code for at least three
+years from distribution, at no more than the cost of providing it: contact https://mirrorcall.site.

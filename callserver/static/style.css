@@ -1,0 +1,64 @@
+:root{
+  --bg:#0f1115;--panel:#181b22;--line:#2a2f3a;--text:#eef0f4;--muted:#9aa3b2;
+  --accent:#3ddc97;--danger:#ff5d5d;--warn:#ffb648;--radius:14px;
+  font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--text)}
+body{display:flex;flex-direction:column;min-height:100%}
+button,select,input{font:inherit}
+.hidden{display:none!important}
+header.bar{display:flex;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid var(--line)}
+header.bar .logo{width:28px;height:28px;border-radius:8px;background:linear-gradient(135deg,#3ddc97,#2a8cff)}
+header.bar h1{font-size:17px;margin:0;font-weight:650}
+header.bar .ver{color:var(--muted);font-size:12px;margin-left:auto}
+
+main.host{display:grid;grid-template-columns:340px 1fr;gap:16px;padding:16px;flex:1}
+@media (max-width:820px){main.host{grid-template-columns:1fr}}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:16px}
+.panel h2{font-size:15px;margin:0 0 12px}
+label{display:block;font-size:13px;color:var(--muted);margin:12px 0 6px}
+select,input[type=text],input[type=password]{width:100%;padding:10px 12px;border-radius:10px;
+  border:1px solid var(--line);background:#11141a;color:var(--text)}
+.hint{font-size:12px;color:var(--muted);margin-top:6px;line-height:1.45}
+.hint.ok{color:var(--accent)} .hint.warn{color:var(--warn)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:11px 16px;
+  border-radius:10px;border:1px solid var(--line);background:#222733;color:var(--text);cursor:pointer;
+  text-decoration:none;font-weight:600}
+.btn:hover{filter:brightness(1.12)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#06281a}
+.btn.danger{background:var(--danger);border-color:var(--danger);color:#fff}
+.btn.wa{background:#25d366;border-color:#25d366;color:#05301a}
+.btn[disabled]{opacity:.5;cursor:not-allowed}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.link{word-break:break-all;background:#11141a;border:1px dashed var(--line);border-radius:10px;
+  padding:10px 12px;font-size:13px;margin-top:8px}
+
+.stage{position:relative;background:#000;border-radius:var(--radius);overflow:hidden;min-height:320px;
+  display:flex;align-items:center;justify-content:center}
+.stage video.remote{width:100%;height:100%;object-fit:contain;background:#000}
+.stage video.self{position:absolute;right:12px;bottom:76px;width:26%;max-width:220px;min-width:96px;
+  aspect-ratio:3/4;object-fit:cover;border-radius:12px;border:2px solid rgba(255,255,255,.25);background:#111}
+.stage .placeholder{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;
+  justify-content:center;color:var(--muted);text-align:center;padding:24px;gap:6px}
+.badge{position:absolute;left:12px;top:12px;background:rgba(0,0,0,.65);border:1px solid rgba(255,255,255,.25);
+  color:#fff;font-size:12px;font-weight:700;padding:6px 10px;border-radius:999px;letter-spacing:.02em}
+.status{position:absolute;right:12px;top:12px;background:rgba(0,0,0,.6);font-size:12px;padding:6px 10px;border-radius:999px}
+.controls{position:absolute;left:0;right:0;bottom:12px;display:flex;justify-content:center;gap:10px}
+.controls .btn{border-radius:999px;padding:11px 16px;background:rgba(30,34,44,.85)}
+.controls .btn.off{background:#5a2a2a}
+.controls .btn.danger{background:var(--danger)}
+
+/* guest */
+body.guest .stage{position:fixed;inset:0;border-radius:0;min-height:0}
+.gate{max-width:440px;margin:auto;padding:24px;text-align:center}
+.gate .who{font-size:22px;font-weight:700;margin:10px 0 4px}
+.gate .notice{background:#1d2230;border:1px solid #39425a;border-radius:var(--radius);padding:14px;
+  text-align:left;font-size:14px;line-height:1.5;margin:18px 0}
+.gate .notice b{color:var(--text)}
+.gate .btn{width:100%;margin-top:10px}
+h2.gap{margin-top:18px}
+.hint.err{color:var(--danger)}
+.logo-big{width:56px;height:56px;border-radius:16px;margin:0 auto 6px;background:linear-gradient(135deg,#3ddc97,#2a8cff)}
+body.guest .stage .controls{bottom:calc(16px + env(safe-area-inset-bottom))}
+body.guest .stage video.self{bottom:calc(84px + env(safe-area-inset-bottom))}

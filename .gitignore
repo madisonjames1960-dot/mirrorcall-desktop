@@ -1,0 +1,13 @@
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+build/
+dist/
+Output/
+*.zip
+obs-installer.exe
+selfcheck-*.json
+install.log
+dump.rdb

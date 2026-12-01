@@ -1,0 +1,120 @@
+name: Build Windows installer
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  OBS_VERSION: "32.2.2"
+  PYTHON_VERSION: "3.12"
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install packages
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller==6.11.1 pytest pip-audit
+
+      - name: Security scan of libraries
+        # PYSEC-2026-1805 (protobuf): only json_format.ParseDict is affected; MirrorCall never calls it.
+        run: pip-audit -r requirements.txt --ignore-vuln PYSEC-2026-1805
+
+      - name: Run MirrorCall tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python -m pytest -q tests
+
+      - name: Build MirrorCall.exe
+        run: python -m PyInstaller -y --log-level WARN MirrorCall.spec
+
+      - name: Self-check the program with Python hidden
+        run: |
+          $env:PATH = ($env:PATH -split ';' | Where-Object { $_ -notmatch 'Python|hostedtoolcache' }) -join ';'
+          Remove-Item Env:PYTHONHOME, Env:PYTHONPATH -ErrorAction SilentlyContinue
+          if (Get-Command python -ErrorAction SilentlyContinue) { throw "Python is still visible" }
+          $p = Start-Process -FilePath "dist\MirrorCall\MirrorCall.exe" -ArgumentList "--selfcheck","selfcheck-build.json" -Wait -PassThru
+          Get-Content selfcheck-build.json
+          $r = Get-Content selfcheck-build.json | ConvertFrom-Json
+          if ($p.ExitCode -ne 0 -or -not $r.ok -or -not $r.frozen) { throw "Self-check failed (exit $($p.ExitCode))" }
+
+      - name: Download and verify the official OBS Studio installer
+        run: |
+          $name = "OBS-Studio-$env:OBS_VERSION-Windows-x64-Installer.exe"
+          $url = "https://github.com/obsproject/obs-studio/releases/download/$env:OBS_VERSION/$name"
+          Invoke-WebRequest -Uri $url -OutFile "obs-installer.exe"
+          $sig = Get-AuthenticodeSignature "obs-installer.exe"
+          "Signature: $($sig.Status) / $($sig.SignerCertificate.Subject)"
+          if ($sig.Status -ne "Valid" -or $sig.SignerCertificate.Subject -notmatch "OBS Project") {
+            throw "OBS installer signature is not valid OBS Project signature"
+          }
+          "SHA256: $((Get-FileHash obs-installer.exe -Algorithm SHA256).Hash)"
+
+      - name: Make MirrorCall-Setup.exe
+        run: |
+          $version = python -c "import mirrorcall; print(mirrorcall.__version__)"
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress; }
+          & $iscc /Q "/DAppVersion=$version" "/DObsInstaller=$PWD\obs-installer.exe" installer.iss
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed" }
+          Get-ChildItem Output | ForEach-Object { "{0}  {1:N0} MB" -f $_.Name, ($_.Length / 1MB) }
+
+      - name: Install it like a customer would (silent) and test
+        run: |
+          $setup = (Get-ChildItem Output\MirrorCall-Setup-*.exe).FullName
+          $p = Start-Process $setup -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/LOG=install.log" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content install.log -Tail 40; throw "Install failed (exit $($p.ExitCode))" }
+          $app = "$env:ProgramFiles\MirrorCall\MirrorCall.exe"
+          if (-not (Test-Path $app)) { throw "MirrorCall.exe not installed" }
+          if (-not (Test-Path "$env:ProgramFiles\obs-studio\bin\64bit\obs64.exe")) { throw "OBS Studio not installed" }
+          "Installed MirrorCall and OBS Studio"
+
+          $env:PATH = ($env:PATH -split ';' | Where-Object { $_ -notmatch 'Python|hostedtoolcache' }) -join ';'
+          $p = Start-Process $app -ArgumentList "--selfcheck","selfcheck-installed.json","--camera" -Wait -PassThru
+          Get-Content selfcheck-installed.json
+          $r = Get-Content selfcheck-installed.json | ConvertFrom-Json
+          if ($p.ExitCode -ne 0 -or -not $r.ok) { throw "Installed self-check failed (exit $($p.ExitCode))" }
+
+      - name: Uninstall test
+        run: |
+          $u = "$env:ProgramFiles\MirrorCall\unins000.exe"
+          $p = Start-Process $u -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait -PassThru
+          Start-Sleep -Seconds 3
+          if (Test-Path "$env:ProgramFiles\MirrorCall\MirrorCall.exe") { throw "Uninstall left MirrorCall.exe behind" }
+          "Uninstalled cleanly (exit $($p.ExitCode))"
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: MirrorCall-Setup
+          path: Output/MirrorCall-Setup-*.exe
+          retention-days: 30
+          compression-level: 0
+
+      - name: Upload reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-reports
+          path: |
+            selfcheck-*.json
+            install.log
+          retention-days: 14

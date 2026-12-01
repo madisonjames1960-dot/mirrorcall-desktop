@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>MirrorCall – Video call</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="guest">
+<div class="gate" id="gate">
+  <div class="logo-big"></div>
+  <p class="hint">MirrorCall video call</p>
+  <div class="who" id="who">Loading…</div>
+  <p class="hint" id="sub">is inviting you to a video call</p>
+  <div class="notice">
+    <span id="hostShort">The host</span> will appear as a <b id="tag">digital twin</b>
+    (a digital likeness, not a live camera picture).
+  </div>
+  <button class="btn primary" id="join" disabled>Join with camera</button>
+  <button class="btn" id="joinAudio" disabled>Join without my camera</button>
+  <p class="hint err" id="err"></p>
+</div>
+
+<section class="stage hidden" id="stage">
+  <video class="remote" id="remote" autoplay playsinline></video>
+  <div class="placeholder" id="ph"><b>Connecting…</b><span>Waiting for the host's video.</span></div>
+  <video class="self" id="self" autoplay playsinline muted></video>
+  <span class="status" id="status">Joining…</span>
+  <div class="controls" id="controls">
+    <button class="btn" id="mute">Mute</button>
+    <button class="btn" id="camBtn">Camera off</button>
+    <button class="btn danger" id="end">Leave</button>
+  </div>
+</section>
+<script src="/static/rtc.js"></script>
+<script src="/static/guest.js"></script>
+</body>
+</html>

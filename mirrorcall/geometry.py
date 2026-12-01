@@ -1,0 +1,111 @@
+"""Small geometry helpers (pure NumPy / OpenCV)."""
+from __future__ import annotations
+
+import math
+from typing import Tuple
+
+import cv2
+import numpy as np
+
+
+def similarity(src: np.ndarray, dst: np.ndarray) -> Tuple[np.ndarray, float, float]:
+    """Best rotation+uniform scale+translation mapping src->dst (Umeyama, no reflection).
+
+    Returns (2x3 matrix, scale, angle_radians).
+    """
+    src = np.asarray(src, np.float64)
+    dst = np.asarray(dst, np.float64)
+    mu_s, mu_d = src.mean(0), dst.mean(0)
+    s0, d0 = src - mu_s, dst - mu_d
+    var_s = (s0 ** 2).sum() / len(src)
+    cov = d0.T @ s0 / len(src)
+    u, sig, vt = np.linalg.svd(cov)
+    d = np.eye(2)
+    if np.linalg.det(u) * np.linalg.det(vt) < 0:
+        d[1, 1] = -1
+    r = u @ d @ vt
+    scale = float(np.trace(np.diag(sig) @ d) / (var_s + 1e-12))
+    t = mu_d - scale * r @ mu_s
+    m = np.hstack([scale * r, t[:, None]])
+    angle = math.atan2(r[1, 0], r[0, 0])
+    return m.astype(np.float32), scale, angle
+
+
+def apply_affine(m: np.ndarray, pts: np.ndarray) -> np.ndarray:
+    pts = np.asarray(pts, np.float32)
+    return pts @ m[:, :2].T + m[:, 2]
+
+
+def invert_affine(m: np.ndarray) -> np.ndarray:
+    return cv2.invertAffineTransform(m.astype(np.float64)).astype(np.float32)
+
+
+def border_points(w: int, h: int, per_side: int = 4) -> np.ndarray:
+    xs = np.linspace(0, w - 1, per_side + 1)
+    ys = np.linspace(0, h - 1, per_side + 1)
+    pts = set()
+    for x in xs:
+        pts.add((x, 0.0)); pts.add((x, h - 1.0))
+    for y in ys:
+        pts.add((0.0, y)); pts.add((w - 1.0, y))
+    return np.array(sorted(pts), np.float32)
+
+
+def delaunay(points: np.ndarray) -> np.ndarray:
+    from scipy.spatial import Delaunay
+    tri = Delaunay(points)
+    return tri.simplices.astype(np.int32)
+
+
+class MeshWarper:
+    """Piecewise-affine image warp. Source mesh is fixed; destination mesh changes every frame.
+
+    Uses a triangle-index map + one cv2.remap, computed at reduced resolution for speed.
+    """
+
+    def __init__(self, src_points: np.ndarray, triangles: np.ndarray, size: Tuple[int, int],
+                 map_scale: float = 0.5):
+        self.src = np.asarray(src_points, np.float32)
+        self.tris = triangles
+        self.w, self.h = size
+        self.map_scale = map_scale
+        self.mw, self.mh = max(8, int(self.w * map_scale)), max(8, int(self.h * map_scale))
+        ys, xs = np.mgrid[0:self.mh, 0:self.mw].astype(np.float32)
+        # pixel centres of the small map expressed in full-size coordinates
+        self.gx = (xs + 0.5) / map_scale - 0.5
+        self.gy = (ys + 0.5) / map_scale - 0.5
+        self._idx = np.empty((self.mh, self.mw), np.uint16)
+        self._src_tris = self.src[self.tris]  # (n,3,2)
+
+    def maps(self, dst_points: np.ndarray):
+        dst = np.asarray(dst_points, np.float32)
+        dt = dst[self.tris]                       # (n,3,2) full-size coords
+        n = len(dt)
+        # affine dst->src per triangle: [x y 1] @ A = [sx sy]
+        x = np.concatenate([dt, np.ones((n, 3, 1), np.float32)], axis=2)    # (n,3,3)
+        a = np.linalg.pinv(x.astype(np.float64)) @ self._src_tris.astype(np.float64)  # (n,3,2)
+        a = a.astype(np.float32)
+        # rasterise triangle ids on the small grid
+        self._idx.fill(65535)
+        small = dt * self.map_scale
+        for i in range(n):
+            tri = np.round(small[i]).astype(np.int32)
+            cv2.fillConvexPoly(self._idx, tri, int(i))
+            # also paint the edges so rounding never leaves 1-pixel gaps between triangles
+            cv2.polylines(self._idx, [tri], True, int(i), 1)
+        idx = self._idx
+        inside = idx != 65535
+        safe = np.where(inside, idx, 0)
+        ai = a[safe]                              # (mh,mw,3,2)
+        mx = ai[..., 0, 0] * self.gx + ai[..., 1, 0] * self.gy + ai[..., 2, 0]
+        my = ai[..., 0, 1] * self.gx + ai[..., 1, 1] * self.gy + ai[..., 2, 1]
+        mx = np.where(inside, mx, self.gx)
+        my = np.where(inside, my, self.gy)
+        if self.map_scale != 1.0:
+            mx = cv2.resize(mx, (self.w, self.h), interpolation=cv2.INTER_LINEAR)
+            my = cv2.resize(my, (self.w, self.h), interpolation=cv2.INTER_LINEAR)
+        return mx, my
+
+    def warp(self, img: np.ndarray, dst_points: np.ndarray) -> np.ndarray:
+        mx, my = self.maps(dst_points)
+        return cv2.remap(img, mx, my, interpolation=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)

@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MirrorCall Calls – Host</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="bar">
+  <div class="logo"></div><h1>MirrorCall Calls</h1><span class="ver">Stage 1 · 1-to-1</span>
+</header>
+
+<main class="host">
+  <section class="panel" id="setup">
+    <div id="keyBox" class="hidden">
+      <h2>Host key needed</h2>
+      <label for="hostKey">Paste your host key</label>
+      <input type="password" id="hostKey" autocomplete="off">
+      <p class="hint">It is shown in the black call window when you start <b>call.bat</b>.</p>
+    </div>
+
+    <h2>1. Your name</h2>
+    <input type="text" id="name" maxlength="40" placeholder="Your name (shown to your guest)">
+    <label for="tagText">How your guest sees you described</label>
+    <input type="text" id="tagText" maxlength="32" placeholder="Digital twin">
+    <p class="hint">Shown once on the join screen, e.g. "Digital presenter" or "Acme Virtual Host".</p>
+
+    <h2 class="gap">2. Camera &amp; microphone</h2>
+    <label for="cam">Camera</label>
+    <select id="cam"></select>
+    <p class="hint" id="camHint"></p>
+    <label for="mic">Microphone</label>
+    <select id="mic"></select>
+    <p class="hint" id="micHint"></p>
+    <div class="row"><button class="btn" id="allow">Allow camera &amp; mic</button></div>
+
+    <h2 class="gap">3. Invite link</h2>
+    <div class="row"><button class="btn primary" id="create" disabled>Create invite link</button></div>
+    <div id="share" class="hidden">
+      <div class="link" id="link"></div>
+      <div class="row">
+        <button class="btn" id="copy">Copy invite link</button>
+        <a class="btn wa" id="wa" target="_blank" rel="noopener">Send on WhatsApp</a>
+      </div>
+      <p class="hint warn hidden" id="localWarn">This link only works on this computer, because the call
+        server is running locally. Stage 2 puts it online so phones can join from anywhere.</p>
+    </div>
+    <p class="hint err" id="err"></p>
+  </section>
+
+  <section class="stage" id="stage">
+    <video class="remote" id="remote" autoplay playsinline></video>
+    <div class="placeholder" id="ph"><b>No guest yet</b><span>Your guest's video will appear here.</span></div>
+    <video class="self" id="self" autoplay playsinline muted></video>
+    <span class="status" id="status">Not started</span>
+    <div class="controls hidden" id="controls">
+      <button class="btn" id="mute">Mute</button>
+      <button class="btn" id="camBtn">Camera off</button>
+      <button class="btn danger" id="end">End call</button>
+    </div>
+  </section>
+</main>
+<script src="/static/rtc.js"></script>
+<script src="/static/host.js"></script>
+</body>
+</html>
