@@ -100,9 +100,17 @@ def test_buffer_too_small_is_refused():
         oc.FrameWriter(bytearray(100), lay)
 
 
-def test_app_camera_reports_clear_error_off_windows():
+def test_app_camera_reports_clear_error_when_unavailable(monkeypatch):
+    """Off Windows: 'Windows only'. On Windows without OBS: tells the user how to fix it."""
+    import sys
+
+    if sys.platform == "win32":
+        monkeypatch.setattr(oc, "obs_installed", lambda: False)
     cam = VirtualCamera(640, 480, 30)
     assert cam.start() is False
-    assert "Windows only" in cam.error
+    if sys.platform == "win32":
+        assert "OBS Studio is not installed" in cam.error and "Reinstall MirrorCall" in cam.error
+    else:
+        assert "Windows only" in cam.error
     cam.send(solid(640, 480, (0, 0, 0)))  # must not crash when not running
     cam.stop()
