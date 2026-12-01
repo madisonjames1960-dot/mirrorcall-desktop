@@ -51,6 +51,11 @@ jobs:
           # Same PATH as a brand-new Windows PC: only Windows' own folders, no Python anywhere.
           $env:PATH = "$env:SystemRoot\system32;$env:SystemRoot;$env:SystemRoot\System32\Wbem;$env:SystemRoot\System32\WindowsPowerShell\v1.0"
           Remove-Item Env:PYTHONHOME, Env:PYTHONPATH -ErrorAction SilentlyContinue
+          # GitHub's machine has the Python launcher in C:\Windows; customers may not. Hide it too
+          # (the machine is thrown away after the build).
+          foreach ($f in "py.exe", "pyw.exe") {
+            if (Test-Path "$env:SystemRoot\$f") { Rename-Item "$env:SystemRoot\$f" "$f.hidden" }
+          }
           $py = Get-Command python, python3, py -ErrorAction SilentlyContinue
           if ($py) { $py | Format-Table Source; throw "A Python is still reachable" }
           $p = Start-Process -FilePath "dist\MirrorCall\MirrorCall.exe" -ArgumentList "--selfcheck","selfcheck-build.json" -Wait -PassThru
