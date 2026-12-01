@@ -762,7 +762,7 @@ class SettingsPage(QWidget):
         l6 = QVBoxLayout(g6)
         l6.addWidget(label(f"{APP_NAME} {__version__}. Open-source parts: MediaPipe (Apache 2.0), OpenCV "
                            "(Apache 2.0), PySide6/Qt (LGPL), NumPy/SciPy (BSD), cryptography (Apache/BSD), "
-                           "sounddevice (MIT), pyvirtualcam (GPL-2.0). See LICENSES.md.", "muted"))
+                           "sounddevice (MIT); OBS Studio (GPL-2.0, separate program). See LICENSES.md.", "muted"))
         lay.addWidget(g6)
         lay.addStretch()
         QVBoxLayout(self).addWidget(frame)

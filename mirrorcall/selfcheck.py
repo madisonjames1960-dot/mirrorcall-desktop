@@ -22,7 +22,6 @@ def _check_imports() -> str:
     import mediapipe  # noqa: F401
     import numpy  # noqa: F401
     import psutil  # noqa: F401
-    import pyvirtualcam  # noqa: F401
     import scipy.signal  # noqa: F401
     import scipy.spatial  # noqa: F401
     import sounddevice  # noqa: F401
@@ -66,23 +65,61 @@ def _check_assets() -> str:
 
 
 def _check_virtual_camera() -> str:
-    """Opens the OBS Virtual Camera and sends it frames (needs OBS installed on Windows)."""
+    """End-to-end: write a coloured picture into the OBS Virtual Camera, then open the
+    camera like Zoom/Teams would (DirectShow) and check the same colour comes out."""
+    import threading
+
+    import cv2
     import numpy as np
 
     from .video_out import VirtualCamera
 
-    cam = VirtualCamera(640, 480, 30)
+    colour_rgb = (200, 40, 160)
+    w, h = 640, 480
+    cam = VirtualCamera(w, h, 30)
     if not cam.start():
         raise RuntimeError(cam.error or "virtual camera did not start")
-    try:
-        frame = np.zeros((480, 640, 3), dtype=np.uint8)
-        frame[:, :, 2] = 200
-        for _ in range(10):
+    frame = np.zeros((h, w, 3), dtype=np.uint8)
+    frame[:] = colour_rgb
+    stop = threading.Event()
+
+    def feed() -> None:
+        while not stop.is_set():
             cam.send(frame)
+            time.sleep(1 / 30)
+
+    feeder = threading.Thread(target=feed, daemon=True)
+    feeder.start()
+    try:
+        time.sleep(0.5)
         if not cam.running:
             raise RuntimeError(cam.error or "virtual camera stopped while sending")
-        return f"sent 10 frames to '{cam.device_name}'"
+        if sys.platform != "win32":
+            return "frames sent (read-back test runs on Windows only)"
+        seen = []
+        for index in range(6):
+            cap = cv2.VideoCapture(index, cv2.CAP_DSHOW)
+            if not cap.isOpened():
+                continue
+            try:
+                got = None
+                for _ in range(40):  # give the driver time to pick up our frames
+                    ok, img = cap.read()
+                    if ok and img is not None:
+                        got = img
+                        mean_rgb = img.reshape(-1, 3).mean(axis=0)[::-1]
+                        if np.abs(mean_rgb - colour_rgb).max() <= 25:
+                            return (f"camera {index} shows MirrorCall's picture "
+                                    f"(colour {tuple(int(c) for c in mean_rgb)}, {img.shape[1]}x{img.shape[0]})")
+                    time.sleep(0.05)
+                if got is not None:
+                    seen.append((index, tuple(int(c) for c in got.reshape(-1, 3).mean(axis=0)[::-1])))
+            finally:
+                cap.release()
+        raise RuntimeError(f"No camera showed MirrorCall's picture. Cameras seen (index, colour): {seen}")
     finally:
+        stop.set()
+        feeder.join(timeout=2)
         cam.stop()
 
 

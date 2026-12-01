@@ -5,7 +5,6 @@ numpy==1.26.4
 scipy==1.13.1
 PySide6==6.7.3
 sounddevice==0.5.1
-pyvirtualcam==0.12.1
 psutil==6.1.0
 cryptography==50.0.2
 protobuf>=4.25.3,<5  # mediapipe 0.10.x needs <5. Known issue PYSEC-2026-1805 only affects json_format.ParseDict, which MirrorCall never calls.

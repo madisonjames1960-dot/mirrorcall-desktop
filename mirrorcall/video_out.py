@@ -1,12 +1,12 @@
-"""Send the twin to other apps as a webcam via the free OBS Virtual Camera driver.
+"""Send the twin to other apps as a webcam through the OBS Virtual Camera driver.
 
-You only need OBS Studio installed once (free). OBS does not need to be running.
-Zoom / Teams / Meet / Skype then show a camera called "OBS Virtual Camera".
+OBS Studio must be installed (MirrorCall-Setup installs it). OBS does not need to be running.
+Zoom / Teams / Meet / browsers then show a camera called "OBS Virtual Camera".
+Frames are written by MirrorCall's own code (obs_camera.py), not a third-party library.
 """
 from __future__ import annotations
 
 import logging
-import sys
 from typing import Optional
 
 import numpy as np
@@ -22,24 +22,26 @@ class VirtualCamera:
         self.device_name: Optional[str] = None
 
     def start(self) -> bool:
+        from .obs_camera import ObsCameraError, ObsVirtualCamera
+
         try:
-            import pyvirtualcam
-        except Exception as e:
-            self.error = f"pyvirtualcam not installed: {e}"
-            return False
-        backend = "obs" if sys.platform == "win32" else None
-        try:
-            self._cam = pyvirtualcam.Camera(self.width, self.height, self.fps, backend=backend,
-                                            fmt=pyvirtualcam.PixelFormat.RGB)
-            self.device_name = self._cam.device
-            self.error = None
-            return True
-        except Exception as e:
-            self.error = ("Virtual camera not found. Install OBS Studio (free, obsproject.com), "
-                          "open it once, then try again. Details: " + str(e))
+            cam = ObsVirtualCamera(self.width, self.height, self.fps)
+            cam.open()
+        except ObsCameraError as e:
+            hint = ""
+            if "not installed" in str(e):
+                hint = " Reinstall MirrorCall, or install OBS Studio (free, obsproject.com)."
+            self.error = f"Virtual camera not available: {e}.{hint}"
             log.error(self.error)
-            self._cam = None
             return False
+        except Exception as e:  # never crash the app
+            self.error = f"Virtual camera could not start: {e}"
+            log.exception("Virtual camera failed")
+            return False
+        self._cam = cam
+        self.device_name = cam.device
+        self.error = None
+        return True
 
     def send(self, rgb: np.ndarray) -> None:
         if self._cam is None:

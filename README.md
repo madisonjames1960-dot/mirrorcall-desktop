@@ -170,7 +170,8 @@ mirrorcall/
   compositor.py    1280x720 output + AI label
   sync.py          audio/video timing
   audio.py         mic -> clean-up -> virtual cable
-  video_out.py     OBS Virtual Camera
+  video_out.py     virtual camera output (uses obs_camera.py)
+  obs_camera.py    writes frames to the OBS Virtual Camera (MirrorCall's own code)
   profiles.py      twins, consent, export/delete
   secure_store.py  encryption
   ui/              desktop app (PySide6)

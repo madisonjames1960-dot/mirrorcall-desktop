@@ -7,7 +7,6 @@
 | NumPy, SciPy | BSD | |
 | PySide6 / Qt | LGPL-3.0 | OK to use; if you sell the app, allow users to replace the Qt libraries (normal pip install does this) |
 | sounddevice / PortAudio | MIT | |
-| pyvirtualcam | GPL-2.0 | **Important if you sell or share the app**: GPL code means you must also share MirrorCall's source under GPL, or replace this part before selling. Fine for personal use. |
 | psutil | BSD | |
 | aiohttp (call server) | Apache 2.0 | |
 | cryptography | Apache 2.0 / BSD | |
