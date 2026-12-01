@@ -48,9 +48,11 @@ jobs:
 
       - name: Self-check the program with Python hidden
         run: |
-          $env:PATH = ($env:PATH -split ';' | Where-Object { $_ -notmatch 'Python|hostedtoolcache' }) -join ';'
+          # Same PATH as a brand-new Windows PC: only Windows' own folders, no Python anywhere.
+          $env:PATH = "$env:SystemRoot\system32;$env:SystemRoot;$env:SystemRoot\System32\Wbem;$env:SystemRoot\System32\WindowsPowerShell\v1.0"
           Remove-Item Env:PYTHONHOME, Env:PYTHONPATH -ErrorAction SilentlyContinue
-          if (Get-Command python -ErrorAction SilentlyContinue) { throw "Python is still visible" }
+          $py = Get-Command python, python3, py -ErrorAction SilentlyContinue
+          if ($py) { $py | Format-Table Source; throw "A Python is still reachable" }
           $p = Start-Process -FilePath "dist\MirrorCall\MirrorCall.exe" -ArgumentList "--selfcheck","selfcheck-build.json" -Wait -PassThru
           Get-Content selfcheck-build.json
           $r = Get-Content selfcheck-build.json | ConvertFrom-Json
@@ -87,7 +89,7 @@ jobs:
           if (-not (Test-Path "$env:ProgramFiles\obs-studio\bin\64bit\obs64.exe")) { throw "OBS Studio not installed" }
           "Installed MirrorCall and OBS Studio"
 
-          $env:PATH = ($env:PATH -split ';' | Where-Object { $_ -notmatch 'Python|hostedtoolcache' }) -join ';'
+          $env:PATH = "$env:SystemRoot\system32;$env:SystemRoot;$env:SystemRoot\System32\Wbem;$env:SystemRoot\System32\WindowsPowerShell\v1.0"
           $p = Start-Process $app -ArgumentList "--selfcheck","selfcheck-installed.json","--camera" -Wait -PassThru
           Get-Content selfcheck-installed.json
           $r = Get-Content selfcheck-installed.json | ConvertFrom-Json
