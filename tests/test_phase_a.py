@@ -29,7 +29,10 @@ def test_phase_a_kit_runs(tmp_path):
     assert c["liveportrait"]["mean_ms"] >= 0 and c["standard_cpu"]["mean_ms"] > 0
     assert (out / "talk_compare.mp4").stat().st_size > 10_000
     assert json.loads((out / "report.json").read_text())["clips"][0]["video"] == "talk_compare.mp4"
-    assert "Standard (CPU)" in (out / "report.txt").read_text()
+    txt = (out / "report.txt").read_text()
+    assert "ANIMATION QUALITY" in txt and "PROCESSING PERFORMANCE" in txt
+    live = r["clips"][0]["live"]
+    assert live["liveportrait_smoothed"]["frames_shown"] > 0 and live["standard_cpu"]["frames_shown"] > 0
 
 
 def test_motion_smoother_calms_noise_but_follows_moves():

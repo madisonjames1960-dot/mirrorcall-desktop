@@ -237,3 +237,25 @@ def test_page_activate_code_end_to_end(server, monkeypatch, tmp_path):
     assert page.code_row.isVisible()
     page.close()
     cloud.forget_code()
+
+
+def test_roundtrip_tool_measures_real_video_round_trip(server, tmp_path):
+    """Phase A laptop test: real face frames go to the server and come back, timed."""
+    from cloudface import roundtrip
+    from mirrorcall.benchmark import driver_frames, sample_face
+    img = sample_face()
+    folder = tmp_path / "in"
+    folder.mkdir()
+    cv2.imwrite(str(folder / "me.jpg"), cv2.cvtColor(img, cv2.COLOR_RGB2BGR))
+    w = None
+    for f in driver_frames(img, 20):
+        b = cv2.cvtColor(f, cv2.COLOR_RGB2BGR)
+        if w is None:
+            w = cv2.VideoWriter(str(folder / "talk.mp4"), cv2.VideoWriter_fourcc(*"mp4v"), 20, (b.shape[1], b.shape[0]))
+        w.write(b)
+    w.release()
+    r = roundtrip.run(server.code(), str(folder))
+    c = r["clips"]["talk.mp4"]
+    assert c["sent"] > 10 and c["faces_back"] >= c["sent"] - 2
+    assert 0 < c["round_trip_ms_typical"] < 1000
+    assert "round trip" in (folder / "roundtrip_report.txt").read_text()

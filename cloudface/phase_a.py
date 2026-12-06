@@ -90,6 +90,57 @@ def steadiness(frames: List[np.ndarray]) -> Optional[float]:
     return round(float(np.mean([np.abs(a - b).mean() for a, b in zip(small, small[1:])])), 2)
 
 
+def card_memory_gb() -> Optional[float]:
+    """Memory in use on the whole graphics card (model + CUDA + everything), not just PyTorch's share."""
+    try:
+        import torch
+        if torch.cuda.is_available():
+            free, total = torch.cuda.mem_get_info()
+            return (total - free) / 2**30
+    except Exception:
+        pass
+    return None
+
+
+def live_run(frames: List[np.ndarray], fps: float, step) -> dict:
+    """Play the clip in REAL time, like a webcam in a call: a new frame arrives every 1/fps seconds.
+
+    When processing is slower than the camera, the frames that arrived meanwhile are skipped
+    (dropped), exactly like the app does. Measures what a viewer would really get.
+    """
+    step(frames[0], 0.0)              # warm-up (first call loads models/graphs): not counted
+    card_memory_gb()                  # first call imports the GPU library: not counted either
+    start = time.perf_counter()
+    last, done, dropped = -1, 0, 0
+    delays, mem = [], []
+    while True:
+        now = time.perf_counter() - start
+        idx = int(now * fps)
+        if idx >= len(frames):
+            break
+        if idx <= last:                                    # waiting for the next camera frame
+            time.sleep(max(0.0, (last + 1) / fps - now))
+            continue
+        dropped += idx - last - 1
+        last = idx
+        step(frames[idx], idx / fps)
+        finished = time.perf_counter() - start
+        delays.append((finished - idx / fps) * 1000)       # camera frame arrived -> picture ready
+        m = card_memory_gb()
+        if m is not None:
+            mem.append(m)
+        done += 1
+    dropped += len(frames) - 1 - last                      # frames that arrived while the last one was made
+    duration = max(time.perf_counter() - start, 1e-3)
+    d = np.asarray(delays[3:] if len(delays) > 6 else delays or [0.0])
+    return {"camera_fps": round(fps, 1), "delivered_fps": round(done / duration, 1),
+            "frames_shown": done, "frames_dropped": dropped,
+            "dropped_percent": round(100.0 * dropped / max(1, done + dropped), 1),
+            "delay_ms_typical": round(float(np.median(d)), 1),
+            "delay_ms_slow_5pct": round(float(np.percentile(d, 95)), 1),
+            "gpu_card_memory_gb_peak": round(max(mem), 2) if mem else None}
+
+
 def make_renderer(kind: str, smooth: bool, random_weights: bool, lp_dir: Optional[str]):
     from cloudface.renderers import LivePortraitRenderer, StubRenderer
     if kind == "stub":
@@ -194,7 +245,43 @@ def run(photo: str, clips: List[str], out: str, renderer: str = "liveportrait", 
         if writer is not None:
             writer.release()
         tracker.close()
+        # ---- live (real-time) runs: what a call would really get ----
+        live = {}
+        tr, fl = tracking.FaceTracker(), OneEuroFilter(*smoothing_to_params(0.5))
+        std_live = LiteWarpEngine("high")
+        std_live.load_reference(ref, ref_lm)
+        cal = []
+
+        def std_step(rgb, now):
+            lm = tr.process(rgb)
+            if lm is None:
+                return
+            lm = fl(lm, now)
+            if not std_live.calibrated:
+                cal.append(lm)
+                if len(cal) >= CALIB_FRAMES:
+                    std_live.set_neutral(np.mean(cal, axis=0))
+            std_live.render(lm, EngineParams())
+        live["standard_cpu"] = live_run(frames, fps, std_step)
+        tr.close()
+        tr, fl = tracking.FaceTracker(), OneEuroFilter(*smoothing_to_params(0.5))
+        first = {"v": True}
+
+        def lp_step(rgb, now):
+            lm = tr.process(rgb)
+            if lm is None:
+                return
+            lm = fl(lm, now)
+            drv = cloud.crop(rgb, cloud.crop_matrix(lm, cloud.DRIVER_SIZE, **cloud.DRIVER_CROP), cloud.DRIVER_SIZE)
+            face = r_smooth.render(drv, reset=first["v"])
+            first["v"] = False
+            if face.shape[0] != out_size:
+                face = cv2.resize(face, (out_size, out_size), interpolation=cv2.INTER_AREA)
+            paste.apply(face)
+        live["liveportrait_smoothed"] = live_run(frames, fps, lp_step)
+        tr.close()
         report["clips"].append({
+            "live": live,
             "clip": clip or "synthetic", "frames": len(frames), "fps": round(fps, 1), "no_face_frames": no_face,
             "tracking": stats(t_track), "standard_cpu": stats(t_std), "liveportrait": stats(t_raw),
             "liveportrait_smoothed": stats(t_smooth), "paste_back": stats(t_paste),
@@ -203,6 +290,9 @@ def run(photo: str, clips: List[str], out: str, renderer: str = "liveportrait", 
             "video": f"{name}_compare.mp4",
         })
     report.update(gpu_info())
+    lives = [lv.get("gpu_card_memory_gb_peak") for c in report["clips"] for lv in c.get("live", {}).values()]
+    lives = [x for x in lives if x is not None]
+    report["card_peak_gb"] = round(max(lives), 2) if lives else None
     (out_dir / "report.json").write_text(json.dumps(report, indent=2))
     (out_dir / "report.txt").write_text(summary(report))
     return report
@@ -213,22 +303,53 @@ def cloud_ref_max() -> int:
     return MAX_REF
 
 
+QUALITY_CHECKLIST = [
+    "Identity: does it still look exactly like the person in the photo?",
+    "Mouth and jaw: natural lips, teeth and jaw when talking? (talk clip)",
+    "Eyes: natural blinks and gaze? (blink clip)",
+    "Head movement: turns and nods look right, no squeezing? (turn clip)",
+    "Proportions: face width, nose and chin keep their shape?",
+    "Skin texture: sharp and natural, not blurry or plastic? Skin tone kept?",
+    "Lighting: colour and brightness match the photo, no flicker?",
+    "Stability: no shimmer, jumps or wobble when holding still?",
+    "Edges: no visible seam where the face meets hair, neck and background?",
+]
+
+
 def summary(r: dict) -> str:
     lines = [f"MirrorCall Phase A - {r['when']}",
-             f"GPU: {r.get('gpu')}  VRAM: {r.get('vram_gb', '-')} GB  peak used: {r.get('peak_vram_gb', '-')} GB",
-             f"Renderer: {r['renderer']}{' (RANDOM WEIGHTS - code test only)' if r['random_weights'] else ''}"
-             f"  output {r['out_size']}px", ""]
+             f"GPU: {r.get('gpu')}  ({r.get('vram_gb', '-')} GB on the card)",
+             f"Renderer: {r['renderer']}{' (RANDOM WEIGHTS - code test only, ignore quality)' if r['random_weights'] else ''}"
+             f"  output {r['out_size']}px", "",
+             "=" * 70, "PART 1 - ANIMATION QUALITY (judge by eye in the videos)", "=" * 70,
+             "Each video shows: your clip | Standard | LivePortrait | LivePortrait + smoothing.",
+             "Score each engine 1-5 on:"]
+    lines += [f"  [ ] {q}" for q in QUALITY_CHECKLIST]
+    lines += ["", "Measured stability (average change between frames, lower = steadier for the same motion):"]
     for c in r["clips"]:
-        lp = c["liveportrait"].get("mean_ms", 0) + c["tracking"].get("mean_ms", 0) + c["paste_back"].get("mean_ms", 0)
-        lines += [f"Clip: {c['clip']}  ({c['frames']} frames, no face in {c['no_face_frames']})",
-                  f"  Face tracking        {c['tracking'].get('mean_ms')} ms",
-                  f"  Standard (CPU)       {c['standard_cpu'].get('mean_ms')} ms",
-                  f"  LivePortrait         {c['liveportrait'].get('mean_ms')} ms  (p95 {c['liveportrait'].get('p95_ms')})",
-                  f"  Paste back           {c['paste_back'].get('mean_ms')} ms",
-                  f"  => LivePortrait end to end about {lp:.0f} ms = {1000 / max(lp, 1):.0f} FPS possible "
-                  f"(calls need 20-25)",
-                  f"  Steadiness (lower = steadier): {c['steadiness']}",
-                  f"  Video: {c['video']}", ""]
+        st = c["steadiness"]
+        lines.append(f"  {Path(c['clip']).name:20} Standard {st.get('std')}   LivePortrait {st.get('raw')}"
+                     f"   + smoothing {st.get('smooth')}    video: {c['video']}")
+    lines += ["", "=" * 70, "PART 2 - PROCESSING PERFORMANCE (measured on this machine)", "=" * 70,
+              f"Model load {r['model_load_s']} s, photo preparation {r['photo_prepare_ms']} ms (once per call).",
+              f"Peak GPU memory: PyTorch {r.get('peak_vram_gb', '-')} GB; whole card {r.get('card_peak_gb') or '-'} GB.", ""]
+    for c in r["clips"]:
+        lines += [f"Clip: {Path(c['clip']).name}  ({c['frames']} frames at {c['fps']} fps, no face in {c['no_face_frames']})",
+                  "  Time per frame (each step on its own):",
+                  f"    face tracking {c['tracking'].get('mean_ms')} ms | Standard {c['standard_cpu'].get('mean_ms')} ms"
+                  f" | LivePortrait {c['liveportrait'].get('mean_ms')} ms (slowest 5%: {c['liveportrait'].get('p95_ms')})"
+                  f" | paste back {c['paste_back'].get('mean_ms')} ms",
+                  "  Live, in real time (like a call):"]
+        for name, lv in c.get("live", {}).items():
+            lines.append(f"    {name:24} {lv['delivered_fps']} fps shown of {lv['camera_fps']} | dropped "
+                         f"{lv['frames_dropped']} ({lv['dropped_percent']}%) | delay {lv['delay_ms_typical']} ms "
+                         f"(slow moments {lv['delay_ms_slow_5pct']} ms) | card memory {lv['gpu_card_memory_gb_peak'] or '-'} GB")
+        lines.append("")
+    lines += ["Notes:",
+              "- 'delay' here is camera frame -> finished picture ON THIS SERVER. Network delay is extra:",
+              "  measure it with the round-trip test from your laptop (cloudface.roundtrip).",
+              "- Standard times here are this server's CPU. Your laptop's numbers come from benchmark.bat.",
+              "- Calls look smooth at 20-25 fps shown with few drops; under 15 fps looks choppy."]
     return "\n".join(lines)
 
 

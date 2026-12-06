@@ -8,6 +8,7 @@ The connection runs in its own thread, so a slow network never freezes the app.
 from __future__ import annotations
 
 import asyncio
+import collections
 import json
 import math
 import threading
@@ -150,6 +151,7 @@ class CloudClient:
         self._latest = None                 # (frame_id, rgb, received_at, sent_at)
         self._sent: dict = {}               # frame_id -> send time
         self.rtt_ms = 0.0
+        self.rtts = collections.deque(maxlen=5000)  # each frame's round trip in ms (for tests/diagnostics)
         self.received = 0
         self._next_id = 1
         self._loop = asyncio.new_event_loop()
@@ -250,6 +252,7 @@ class CloudClient:
                         if sent is not None:
                             rtt = (now - sent) * 1000
                             self.rtt_ms = rtt if self.received == 0 else 0.8 * self.rtt_ms + 0.2 * rtt
+                            self.rtts.append(rtt)
                         self.received += 1
                         if self._latest is None or fid > self._latest[0]:
                             self._latest = (fid, rgb, now, sent if sent is not None else now)

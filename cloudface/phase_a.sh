@@ -26,5 +26,5 @@ echo "== 4/4 Packing results =="
 cd /workspace/phase_a && rm -f results.zip && python -c "import shutil; shutil.make_archive('results', 'zip', 'results')"
 echo
 echo "Done. Download /workspace/phase_a/results.zip"
-echo "Delay test from Nigeria: start the server (bash /workspace/MirrorCall/cloudface/start.sh),"
-echo "then open  https://<your-pod-address>-8000.proxy.runpod.net/latency  on your laptop AND phone."
+echo "Next: the laptop round-trip test (README_CLOUD.md, part B)."
+echo "When finished: rm -rf /workspace/phase_a   then Stop AND Terminate the pod in RunPod."
