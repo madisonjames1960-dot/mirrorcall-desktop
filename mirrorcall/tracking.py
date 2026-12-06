@@ -30,8 +30,9 @@ CHEEKS_FOREHEAD = [50, 280, 205, 425, 118, 347, 36, 266, 151, 9, 108, 337, 199, 
 # points used to build the animation mesh (a subset keeps it fast on CPU)
 MESH_POINTS = sorted(set(FACE_OVAL + LIPS + LEFT_EYE + RIGHT_EYE + LEFT_BROW + RIGHT_BROW
                          + IRISES + NOSE + CHEEKS_FOREHEAD))
-# points that move with the head as a rigid block (used to separate head pose from expression)
-RIGID_POINTS = [10, 152, 234, 454, 1, 4, 6, 168, 197, 195, 33, 263, 133, 362, 127, 356, 9, 151]
+# points that move with the head as a rigid block (used to separate head pose from expression).
+# The chin (152) is left out on purpose: it moves when you talk, and made the whole face grow/tilt with speech.
+RIGID_POINTS = [10, 234, 454, 1, 4, 6, 168, 197, 195, 33, 263, 133, 362, 127, 356, 9, 151]
 
 # eye opening: (upper lid, lower lid, corner a, corner b)
 _RIGHT_EYE_OPEN = (159, 145, 33, 133)

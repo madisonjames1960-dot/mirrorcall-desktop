@@ -141,6 +141,7 @@ class AppState:
         if s.audio_out_device:
             if self.audio.start():
                 self.pipeline.set_audio_latency(self.audio.latency_s)
+                self.pipeline.set_audio_hold = self.audio.set_delay
             else:
                 audio_msg = self.audio.error
         self.pipeline.start()

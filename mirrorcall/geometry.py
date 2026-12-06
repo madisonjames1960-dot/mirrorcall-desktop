@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import math
-from typing import Tuple
+from typing import Optional, Tuple
 
 import cv2
 import numpy as np
@@ -29,6 +29,24 @@ def similarity(src: np.ndarray, dst: np.ndarray) -> Tuple[np.ndarray, float, flo
     m = np.hstack([scale * r, t[:, None]])
     angle = math.atan2(r[1, 0], r[0, 0])
     return m.astype(np.float32), scale, angle
+
+
+def similarity3d(src: np.ndarray, dst: np.ndarray) -> Tuple[np.ndarray, float, np.ndarray, np.ndarray]:
+    """Best 3D rotation + uniform scale + shift mapping src->dst (Kabsch/Umeyama, no reflection).
+
+    dst ~= scale * src @ R.T + (mu_d - scale * mu_s @ R.T). Returns (R 3x3, scale, mu_s, mu_d).
+    Used to separate a real head turn/nod (rigid, 3D) from a change of expression.
+    """
+    src = np.asarray(src, np.float64)
+    dst = np.asarray(dst, np.float64)
+    mu_s, mu_d = src.mean(0), dst.mean(0)
+    a, b = src - mu_s, dst - mu_d
+    u, sig, vt = np.linalg.svd(b.T @ a)
+    d = np.eye(3)
+    d[2, 2] = 1.0 if np.linalg.det(u @ vt) >= 0 else -1.0
+    r = u @ d @ vt
+    scale = float((sig * np.diag(d)).sum() / ((a ** 2).sum() + 1e-12))
+    return r, scale, mu_s, mu_d
 
 
 def apply_affine(m: np.ndarray, pts: np.ndarray) -> np.ndarray:
@@ -77,7 +95,10 @@ class MeshWarper:
         self._idx = np.empty((self.mh, self.mw), np.uint16)
         self._src_tris = self.src[self.tris]  # (n,3,2)
 
-    def maps(self, dst_points: np.ndarray):
+    def maps(self, dst_points: np.ndarray, depth: Optional[np.ndarray] = None):
+        """depth (optional, one value per point, bigger = further away): triangles are drawn far-to-near,
+        so when the head turns and part of the face goes behind another part, the nearer part wins
+        (no smearing/tearing where triangles overlap)."""
         dst = np.asarray(dst_points, np.float32)
         dt = dst[self.tris]                       # (n,3,2) full-size coords
         n = len(dt)
@@ -88,11 +109,14 @@ class MeshWarper:
         # rasterise triangle ids on the small grid
         self._idx.fill(65535)
         small = dt * self.map_scale
-        for i in range(n):
+        order = range(n) if depth is None else np.argsort(-np.asarray(depth, np.float64)[self.tris].mean(1),
+                                                         kind="stable")
+        for i in order:
             tri = np.round(small[i]).astype(np.int32)
-            cv2.fillConvexPoly(self._idx, tri, int(i))
-            # also paint the edges so rounding never leaves 1-pixel gaps between triangles
+            # paint the edges first so rounding never leaves 1-pixel gaps between triangles,
+            # then the inside, so a far triangle's edge never shows on top of a near one
             cv2.polylines(self._idx, [tri], True, int(i), 1)
+            cv2.fillConvexPoly(self._idx, tri, int(i))
         idx = self._idx
         inside = idx != 65535
         safe = np.where(inside, idx, 0)
@@ -106,6 +130,6 @@ class MeshWarper:
             my = cv2.resize(my, (self.w, self.h), interpolation=cv2.INTER_LINEAR)
         return mx, my
 
-    def warp(self, img: np.ndarray, dst_points: np.ndarray) -> np.ndarray:
-        mx, my = self.maps(dst_points)
+    def warp(self, img: np.ndarray, dst_points: np.ndarray, depth: Optional[np.ndarray] = None) -> np.ndarray:
+        mx, my = self.maps(dst_points, depth)
         return cv2.remap(img, mx, my, interpolation=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)

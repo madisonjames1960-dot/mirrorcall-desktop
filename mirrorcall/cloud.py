@@ -147,7 +147,7 @@ class CloudClient:
         self.closed = False
         self.info: dict = {}
         self.left_h: Optional[float] = None
-        self._latest = None                 # (frame_id, rgb, received_at)
+        self._latest = None                 # (frame_id, rgb, received_at, sent_at)
         self._sent: dict = {}               # frame_id -> send time
         self.rtt_ms = 0.0
         self.received = 0
@@ -252,7 +252,7 @@ class CloudClient:
                             self.rtt_ms = rtt if self.received == 0 else 0.8 * self.rtt_ms + 0.2 * rtt
                         self.received += 1
                         if self._latest is None or fid > self._latest[0]:
-                            self._latest = (fid, rgb, now)
+                            self._latest = (fid, rgb, now, sent if sent is not None else now)
                 elif msg.type in (aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.ERROR):
                     break
             if not self.closed and not self.error:
