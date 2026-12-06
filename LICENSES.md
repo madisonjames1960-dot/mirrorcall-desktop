@@ -2,7 +2,7 @@
 
 | Part | Licence | Notes |
 |---|---|---|
-| MediaPipe 0.10.14 (face tracking + bundled models) | Apache 2.0 | Free for personal and commercial use |
+| MediaPipe 0.10.21 (face tracking + bundled models) | Apache 2.0 | Free for personal and commercial use |
 | OpenCV (opencv-contrib-python) | Apache 2.0 | |
 | NumPy, SciPy | BSD | |
 | PySide6 / Qt | LGPL-3.0 | OK to use; if you sell the app, allow users to replace the Qt libraries (normal pip install does this) |
