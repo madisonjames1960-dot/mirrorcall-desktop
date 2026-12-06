@@ -259,3 +259,32 @@ def test_roundtrip_tool_measures_real_video_round_trip(server, tmp_path):
     assert c["sent"] > 10 and c["faces_back"] >= c["sent"] - 2
     assert 0 < c["round_trip_ms_typical"] < 1000
     assert "round trip" in (folder / "roundtrip_report.txt").read_text()
+
+
+def test_two_customers_never_see_each_others_face(tmp_path):
+    """Two calls on one GPU server at the same time: each must get back only their own photo."""
+    srv = LiveServer(tmp_path, max_sessions=2)
+    clients = []
+    try:
+        a_img = np.full((512, 512, 3), (200, 40, 40), np.uint8)     # customer A: red photo
+        b_img = np.full((512, 512, 3), (40, 40, 200), np.uint8)     # customer B: blue photo
+        drv = np.full((256, 256, 3), 255, np.uint8)
+        for img in (a_img, b_img):
+            code = srv.code()
+            c = cloud.CloudClient(code.server, code.token)
+            assert c.ready.wait(10) and not c.dead
+            c.send_source(img)
+            assert c.source_ok.wait(10)
+            clients.append(c)
+        for _ in range(20):
+            for c in clients:
+                c.send_frame(drv)
+            time.sleep(0.05)
+        time.sleep(0.5)
+        a_out, b_out = clients[0].latest()[1], clients[1].latest()[1]
+        assert a_out[..., 0].mean() > a_out[..., 2].mean() + 50, "A must see A's (red) face"
+        assert b_out[..., 2].mean() > b_out[..., 0].mean() + 50, "B must see B's (blue) face"
+    finally:
+        for c in clients:
+            c.close()
+        srv.stop()

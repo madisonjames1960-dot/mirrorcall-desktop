@@ -5,6 +5,10 @@ StubRenderer         - a tiny stand-in used only to test the connection without 
 
 Both take the twin's face crop once (prepare) and then your face crop every frame (render),
 and return the twin's face crop. The MirrorCall app pastes it back into the full photo.
+
+The AI models are loaded once and shared; every connected customer gets their OWN session
+(renderer.session()) holding their photo and motion state, so two people on the same GPU can never
+see each other's face.
 """
 from __future__ import annotations
 
@@ -29,6 +33,9 @@ class StubRenderer:
 
     def prepare(self, source_rgb: np.ndarray) -> None:
         self._src = source_rgb.copy()
+
+    def session(self, smooth: bool = True) -> "StubRenderer":
+        return StubRenderer()
 
     def render(self, driver_rgb: np.ndarray, reset: bool = False) -> np.ndarray:
         if self._src is None:
@@ -120,23 +127,50 @@ class LivePortraitRenderer:
         self.w = LivePortraitWrapper(inference_cfg=cfg)
         self.gpu = torch.cuda.get_device_name(device_id) if torch.cuda.is_available() else "CPU"
         self.name = "LivePortrait"
-        self._lock = threading.Lock()
-        self._s = None
-        self._d0 = None
-        # motion smoothing: off unless asked (env CLOUDFACE_SMOOTH=1), so the live service is unchanged
+        self._lock = threading.Lock()              # one frame at a time on the GPU
+        # motion smoothing default: env CLOUDFACE_SMOOTH (on unless set to 0)
         if smooth is None:
-            smooth = os.environ.get("CLOUDFACE_SMOOTH", "0") == "1"
-        self.smoother = MotionSmoother() if smooth else None
-        self.timings = {}                          # last frame: ms per step (for Phase A measurements)
+            smooth = os.environ.get("CLOUDFACE_SMOOTH", "1") != "0"
+        self._default = LivePortraitSession(self, smooth)
+
+    def session(self, smooth: Optional[bool] = None) -> "LivePortraitSession":
+        """A private state for one customer/call, sharing the loaded models."""
+        return LivePortraitSession(self, self._default.smoother is not None if smooth is None else smooth)
+
+    # single-user use (tests, Phase A): the default session
+    @property
+    def smoother(self):
+        return self._default.smoother
+
+    @property
+    def timings(self) -> dict:
+        return self._default.timings
 
     def prepare(self, source_rgb: np.ndarray) -> None:
-        w = self.w
-        with self._lock:
+        self._default.prepare(source_rgb)
+
+    def render(self, driver_rgb: np.ndarray, reset: bool = False) -> np.ndarray:
+        return self._default.render(driver_rgb, reset)
+
+
+class LivePortraitSession:
+    """One customer's photo + motion state. Uses the shared models of a LivePortraitRenderer."""
+
+    def __init__(self, parent: LivePortraitRenderer, smooth: bool):
+        self.p = parent
+        self._s = None
+        self._d0 = None
+        self.smoother = MotionSmoother() if smooth else None
+        self.timings = {}
+
+    def prepare(self, source_rgb: np.ndarray) -> None:
+        p, w = self.p, self.p.w
+        with p._lock, p._torch.no_grad():
             x = w.prepare_source(source_rgb)
             info = w.get_kp_info(x)
             self._s = {
                 "info": info,
-                "R": self._rot(info["pitch"], info["yaw"], info["roll"]),
+                "R": p._rot(info["pitch"], info["yaw"], info["roll"]),
                 "f": w.extract_feature_3d(x),
                 "x": w.transform_keypoint(info),
             }
@@ -145,14 +179,15 @@ class LivePortraitRenderer:
     def render(self, driver_rgb: np.ndarray, reset: bool = False) -> np.ndarray:
         if self._s is None:
             raise RuntimeError("no source")
-        w, torch = self.w, self._torch
+        p = self.p
+        w, torch = p.w, p._torch
         cuda = torch.cuda.is_available()
 
         def tick():
             if cuda:
                 torch.cuda.synchronize()
             return time.perf_counter()
-        with self._lock, torch.no_grad():
+        with p._lock, torch.no_grad():
             t0 = tick()
             d = w.get_kp_info(w.prepare_source(driver_rgb))
             t1 = tick()
@@ -160,7 +195,7 @@ class LivePortraitRenderer:
                 if reset or self._d0 is None:
                     self.smoother.reset()
                 d = self.smoother(d)
-            R_d = self._rot(d["pitch"], d["yaw"], d["roll"])
+            R_d = p._rot(d["pitch"], d["yaw"], d["roll"])
             if reset or self._d0 is None:
                 self._d0 = (d, R_d)
             d0, R_d0 = self._d0

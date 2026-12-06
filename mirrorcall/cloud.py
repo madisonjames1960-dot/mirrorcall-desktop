@@ -138,10 +138,10 @@ class CloudClient:
 
     MAX_IN_FLIGHT = 2
 
-    def __init__(self, server: str, token: str, out_size: int = 384, quality: int = 80):
+    def __init__(self, server: str, token: str, out_size: int = 384, quality: int = 80, smooth: bool = True):
         self.url = server.rstrip("/").replace("https://", "wss://").replace("http://", "ws://") + "/v1/session"
         self.token = token
-        self.out_size, self.quality = out_size, quality
+        self.out_size, self.quality, self.smooth = out_size, quality, smooth
         self.error: Optional[str] = None
         self.ready = threading.Event()
         self.source_ok = threading.Event()
@@ -226,7 +226,7 @@ class CloudClient:
                 return
             self._ws = ws
             await ws.send_str(json.dumps({"type": "hello", "version": 1, "out_size": self.out_size,
-                                          "quality": self.quality}))
+                                          "quality": self.quality, "smooth": self.smooth}))
             async for msg in ws:
                 if msg.type == aiohttp.WSMsgType.TEXT:
                     m = json.loads(msg.data)

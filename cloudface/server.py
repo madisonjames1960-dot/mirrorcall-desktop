@@ -151,6 +151,7 @@ class CloudFace:
         self.last_active = time.time()
         renderer = self._shared or self.renderer_factory()
         self._shared = self._shared or renderer
+        mine = renderer.session() if hasattr(renderer, "session") else renderer   # this customer's own state
         out_size, quality = 384, 80
         latest = {"frame": None}
         wake = asyncio.Event()
@@ -172,7 +173,7 @@ class CloudFace:
                     drv = decode_jpeg(jpg, P.DRIVER_SIZE)
                     async with self._gpu_lock:
                         r, reset["flag"] = reset["flag"], False
-                        out = await asyncio.get_running_loop().run_in_executor(None, renderer.render, drv, r)
+                        out = await asyncio.get_running_loop().run_in_executor(None, mine.render, drv, r)
                     await ws.send_bytes(P.pack(b"F", fid, encode_jpeg(out, out_size, quality)))
                 except Exception as e:
                     log.warning("frame failed: %s", e)
@@ -200,6 +201,8 @@ class CloudFace:
                     if m.get("type") == "hello":
                         out_size = int(np.clip(int(m.get("out_size", 384)), 128, 512))
                         quality = int(np.clip(int(m.get("quality", 80)), 50, 95))
+                        if "smooth" in m and hasattr(renderer, "session"):
+                            mine = renderer.session(smooth=bool(m["smooth"]))
                         await ws.send_json({"type": "ready", "gpu": renderer.gpu, "renderer": renderer.name,
                                             "left_h": round(data["h"] - self.usage.used_h(customer), 2)})
                     elif m.get("type") == "reset":
@@ -210,7 +213,7 @@ class CloudFace:
                         try:
                             src = decode_jpeg(msg.data[1:], P.SOURCE_SIZE)
                             async with self._gpu_lock:
-                                await asyncio.get_running_loop().run_in_executor(None, renderer.prepare, src)
+                                await asyncio.get_running_loop().run_in_executor(None, mine.prepare, src)
                             reset["flag"] = True
                             source_ready = True
                             await ws.send_json({"type": "source_ok"})
@@ -266,7 +269,9 @@ def main():
     cf = CloudFace(secret, renderer, max_sessions=int(os.environ.get("MAX_SESSIONS", "2")),
                    idle_stop_min=float(os.environ.get("IDLE_STOP_MIN", "0")))
     log.info("Cloud Face ready on %s (%s)", renderer.gpu, renderer.name)
-    web.run_app(build_app(cf), host="0.0.0.0", port=int(os.environ.get("PORT", "8000")), print=None)
+    # HOST=127.0.0.1 for MirrorCall Pro (private, this computer only); 0.0.0.0 on a cloud server
+    web.run_app(build_app(cf), host=os.environ.get("HOST", "0.0.0.0"), port=int(os.environ.get("PORT", "8000")),
+                print=None)
 
 
 if __name__ == "__main__":
