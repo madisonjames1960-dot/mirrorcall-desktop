@@ -13,6 +13,7 @@ a = Analysis(
     hiddenimports=[
         "mediapipe.python.solutions.face_mesh",
         "mediapipe.python.solutions.face_mesh_connections",
+        "mediapipe.python.solutions.pose", "mediapipe.python.solutions.pose_connections",
         "scipy.spatial._qhull", "scipy.signal",
         "sounddevice", "_sounddevice_data",
     ],

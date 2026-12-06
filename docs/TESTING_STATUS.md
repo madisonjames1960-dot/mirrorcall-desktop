@@ -15,6 +15,8 @@ Every result below comes from a real run. Nothing is marked "tested" from reason
 | **Pro Pack install script** (private Python, PyTorch, LivePortrait, model files, checksums) | Run on Windows, processor version | Pass |
 | **Installed app + real LivePortrait model, end to end** | `MirrorCall.exe --pro-check` after the Pro Pack install | Pass: 6 of 6 twin frames came back and still look like a face. 13.5 s per frame on a processor (expected; Pro needs an NVIDIA card) |
 | One-file cloud server: unpack, start, make code, clean | Linux, stub model | Pass |
+| Full body: video checks, encrypted storage, gesture detection (raise/hold/lower/wave, no flicker), smooth video switching, live face on the body, session + fallback, recording window, screens | Automated tests with the sample photo and simulated hands | Pass (render about 13 ms per frame) |
+| Body model is inside the app (no internet download) | Self-check in the built app | Checked by every build |
 | Real LivePortrait quality (sample face driven by LivePortrait's example clips) (sample face driven by LivePortrait's example clips) | Linux, real model, processor | Pass. Close-ups: LivePortrait gives a natural grin with real teeth, follows sideways glances and wide eyes, keeps identity. It found a Standard bug (dark band over the mouth when a smiling photo smiles wider), now fixed. Smoothing cuts frame-to-frame change 0.72 -> 0.33. 10 s per frame on a processor |
 
 ## Needs YOUR hardware or a paid GPU (I can't access these)
@@ -30,11 +32,12 @@ Every result below comes from a real run. Nothing is marked "tested" from reason
 | 7 | Real round trip from Nigeria to the GPU (laptop + phone mobile data) | Network location | `roundtrip.bat` + `/latency` page |
 | 8 | Two real customers on one cloud GPU at the same time | Paid GPU | Two laptops with codes |
 | 9 | Installer on a clean Windows 10 laptop (not just Windows Server) | Different machine | Install from the artifact |
+| 10 | **Full body with a real person**: recording window on your webcam, real raise-hand/wave detection, how the face sits on your body | No webcam or real person here (tests used the sample photo and simulated hand movements) | docs/FULL_BODY_GUIDE.md, 10 min |
 
 ## Known limits (not bugs)
 
 - Standard is an animated photo: big side turns (beyond ~30 degrees) look flat; mouth inside is drawn.
 - LivePortrait (Pro/Cloud) is photo-real but works best within about 45 degrees of head turn.
-- Full body animation is not built (needs a recorded video of the person; planned separately).
+- Full body shows only the movements you recorded (sitting, raise hand, wave); it does not copy free arm/finger movement live.
 - Cloud transport is JPEG over WebSocket; WebRTC would be smoother on weak mobile networks (next stage).
 - The installer is not code-signed, so Windows shows a warning the first time.

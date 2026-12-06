@@ -21,6 +21,10 @@ Engines are chosen automatically: Pro (if installed and it passed its speed test
 Cloud Face (if you have an access code and its connection test passed) -> Standard (always
 works). If Pro or Cloud fails during a call, MirrorCall switches to Standard and the call continues.
 
+**Full body (optional):** Twin Studio -> Full body -> record a sitting video (and optionally
+raise-hand and wave videos), then Live Session -> tick **Full body**. Step-by-step guide with tips:
+`docs/FULL_BODY_GUIDE.md`.
+
 ## B. Pro - photo-real on your own NVIDIA graphics card (optional)
 
 Needs: NVIDIA RTX card with 6 GB+ graphics memory (8 GB best), latest NVIDIA driver, 10 GB free

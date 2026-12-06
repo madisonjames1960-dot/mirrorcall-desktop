@@ -44,6 +44,21 @@ def _check_face_tracking() -> str:
     return f"{len(lm)} face points found"
 
 
+def _check_body_tracking() -> str:
+    """Full body: the body model is inside MirrorCall (no internet download) and finds the shoulders."""
+    from .benchmark import sample_face
+    from .body.pose import L_SHOULDER, R_SHOULDER, PoseTracker
+
+    t = PoseTracker()
+    try:
+        p = t.process(sample_face())
+    finally:
+        t.close()
+    if p is None or p[L_SHOULDER, 3] < 0.5 or p[R_SHOULDER, 3] < 0.5:
+        raise RuntimeError("Body tracking did not find the shoulders in the sample photo")
+    return "body model loaded, shoulders found"
+
+
 def _check_window() -> str:
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     from PySide6.QtWidgets import QApplication, QLabel
@@ -127,6 +142,7 @@ CHECKS: list[tuple[str, Callable[[], str]]] = [
     ("imports", _check_imports),
     ("assets", _check_assets),
     ("face_tracking", _check_face_tracking),
+    ("body_tracking", _check_body_tracking),
     ("window", _check_window),
 ]
 

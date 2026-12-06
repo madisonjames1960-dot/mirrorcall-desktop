@@ -85,6 +85,10 @@ benchmark.bat.
 | **Pro** | This laptop's NVIDIA card (private server on 127.0.0.1, nothing leaves the PC) | Photo-real (LivePortrait) | RTX card 6 GB+, one-time 3 GB "Pro Pack" download (Upgrades page) |
 | **Cloud Face** | Your RunPod GPU server | Photo-real (LivePortrait) | Access code + stable internet |
 
+**Full body (any engine):** record a sitting video (+ optional raise-hand and wave videos) in Twin
+Studio, tick **Full body** in Live Session. Your recorded body plays, your live face is on top, and
+raising your hand or waving plays those videos. Beginner guide: `docs/FULL_BODY_GUIDE.md`.
+
 MirrorCall uses the best engine that has **passed a real test on this computer**; if it fails during
 a call, it switches to Standard and the call continues. Set-up for each: `docs/INSTALL.md`.
 Security, privacy and licences: `docs/SECURITY_PRIVACY_LICENSING.md`. What is tested and what still
