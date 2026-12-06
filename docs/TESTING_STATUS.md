@@ -6,7 +6,7 @@ Every result below comes from a real run. Nothing is marked "tested" from reason
 
 | What | How | Result |
 |---|---|---|
-| All automated tests (engine, quality, sync, cloud, Pro, UI, calls) | `pytest` on Windows | __TESTS__ |
+| All automated tests (engine, quality, sync, cloud, Pro, UI, calls) | `pytest` on Windows | Pass: 133 passed, 2 skipped (the 2 are Linux-only script checks, run on Linux) |
 | Standard engine head-turn fix | Turn/nod tests (fail on the old engine, pass now) | Pass |
 | Two Cloud Face customers on one GPU stay separate | Two live sessions, different photos | Pass (old code failed this) |
 | Pro engine path (app -> private 127.0.0.1 server -> LivePortrait -> app), crash -> Standard | Real separate server process (stub model) | Pass |
@@ -15,7 +15,7 @@ Every result below comes from a real run. Nothing is marked "tested" from reason
 | **Pro Pack install script** (private Python, PyTorch, LivePortrait, model files, checksums) | Run on Windows, processor version | Pass |
 | **Installed app + real LivePortrait model, end to end** | `MirrorCall.exe --pro-check` after the Pro Pack install | Pass: 6 of 6 twin frames came back and still look like a face. 13.5 s per frame on a processor (expected; Pro needs an NVIDIA card) |
 | One-file cloud server: unpack, start, make code, clean | Linux, stub model | Pass |
-| Real LivePortrait quality videos (sample face driven by LivePortrait's example clips) | Linux, real model, processor | __QUALITY__ |
+| Real LivePortrait quality (sample face driven by LivePortrait's example clips) (sample face driven by LivePortrait's example clips) | Linux, real model, processor | Pass. Close-ups: LivePortrait gives a natural grin with real teeth, follows sideways glances and wide eyes, keeps identity. It found a Standard bug (dark band over the mouth when a smiling photo smiles wider), now fixed. Smoothing cuts frame-to-frame change 0.72 -> 0.33. 10 s per frame on a processor |
 
 ## Needs YOUR hardware or a paid GPU (I can't access these)
 
