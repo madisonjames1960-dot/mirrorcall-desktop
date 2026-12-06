@@ -37,7 +37,7 @@ class StubRenderer:
     def session(self, smooth: bool = True) -> "StubRenderer":
         return StubRenderer()
 
-    def render(self, driver_rgb: np.ndarray, reset: bool = False) -> np.ndarray:
+    def render(self, driver_rgb: np.ndarray, reset: bool = False, t: Optional[float] = None) -> np.ndarray:
         if self._src is None:
             raise RuntimeError("no source")
         tint = driver_rgb.reshape(-1, 3).mean(0) / 255.0
@@ -149,8 +149,8 @@ class LivePortraitRenderer:
     def prepare(self, source_rgb: np.ndarray) -> None:
         self._default.prepare(source_rgb)
 
-    def render(self, driver_rgb: np.ndarray, reset: bool = False) -> np.ndarray:
-        return self._default.render(driver_rgb, reset)
+    def render(self, driver_rgb: np.ndarray, reset: bool = False, t: Optional[float] = None) -> np.ndarray:
+        return self._default.render(driver_rgb, reset, t)
 
 
 class LivePortraitSession:
@@ -176,7 +176,9 @@ class LivePortraitSession:
             }
             self._d0 = None
 
-    def render(self, driver_rgb: np.ndarray, reset: bool = False) -> np.ndarray:
+    def render(self, driver_rgb: np.ndarray, reset: bool = False, t: Optional[float] = None) -> np.ndarray:
+        """t: the camera time of this frame (seconds). Live calls leave it out (clock time is used);
+        offline tests pass it, so smoothing behaves like in a real call however slow the machine is."""
         if self._s is None:
             raise RuntimeError("no source")
         p = self.p
@@ -194,7 +196,7 @@ class LivePortraitSession:
             if self.smoother is not None:
                 if reset or self._d0 is None:
                     self.smoother.reset()
-                d = self.smoother(d)
+                d = self.smoother(d, t)
             R_d = p._rot(d["pitch"], d["yaw"], d["roll"])
             if reset or self._d0 is None:
                 self._d0 = (d, R_d)

@@ -77,14 +77,18 @@ benchmark.bat.
 - It looks natural for small movements, but it is not fully photo-real.
 - Your voice is your own voice (no voice changing). That is the lowest delay and the most honest.
 
-## 6. Upgrade path (already designed in)
+## 6. Engines (chosen automatically, Standard is always the safety net)
 
-The twin engine is a plug-in (`mirrorcall/engines/`). When you get a laptop with an NVIDIA GPU:
-- Add the **LivePortrait** engine (photo-real, MIT licence; we replace its non-commercial face
-  detector with MediaPipe). It is already listed in Settings as "planned".
-- Optional voice conversion plugs into `audio.VoiceConverter` (falls back to your real voice on error).
+| Engine | Where it runs | Quality | Needs |
+|---|---|---|---|
+| **Standard** | This laptop's processor | Animated photo; fixed head-turn distortion in this version | Any laptop |
+| **Pro** | This laptop's NVIDIA card (private server on 127.0.0.1, nothing leaves the PC) | Photo-real (LivePortrait) | RTX card 6 GB+, one-time 3 GB "Pro Pack" download (Upgrades page) |
+| **Cloud Face** | Your RunPod GPU server | Photo-real (LivePortrait) | Access code + stable internet |
 
-Nothing else in the app has to change.
+MirrorCall uses the best engine that has **passed a real test on this computer**; if it fails during
+a call, it switches to Standard and the call continues. Set-up for each: `docs/INSTALL.md`.
+Security, privacy and licences: `docs/SECURITY_PRIVACY_LICENSING.md`. What is tested and what still
+needs your hardware: `docs/TESTING_STATUS.md`.
 
 ## 7. MirrorCall Calls – your own video calls (Stage 1 done)
 
@@ -137,7 +141,8 @@ cloud fails, MirrorCall switches to Standard by itself and the call continues.
 ## 8. Privacy
 
 - Your photo and twin data are encrypted and locked to your Windows account (DPAPI).
-- Stored in `%APPDATA%\MirrorCall`. Nothing is uploaded.
+- Stored in `%APPDATA%\MirrorCall`. Standard and Pro never send your face anywhere. Cloud Face
+  sends your face picture and camera frames to the Cloud Face server for that call only (not stored).
 - Settings → **Delete ALL my data** removes everything.
 
 ## 9. Building the installer (developers)

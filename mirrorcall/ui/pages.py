@@ -612,9 +612,12 @@ class LivePage(QWidget):
     @staticmethod
     def _cloud_status(p) -> str:
         eng = getattr(p, "_engine", None)
-        st = getattr(eng, "stats", None) if getattr(eng, "name", "") == "cloud_face" else None
+        name = getattr(eng, "name", "")
+        st = getattr(eng, "stats", None) if name in ("cloud_face", "liveportrait") else None
         if not st:
             return ""
+        if name == "liveportrait":
+            return f"<br>Pro: {st.get('delay_ms', 0)} ms per face on {st.get('gpu', 'GPU')}"
         left = st.get("left_h")
         hours = f" | {left:.1f} hours left" if isinstance(left, (int, float)) else ""
         return f"<br>Cloud: {st.get('delay_ms', 0)} ms delay{hours}"
@@ -657,7 +660,10 @@ class SettingsPage(QWidget):
         g1 = QGroupBox("Privacy and your data")
         l1 = QVBoxLayout(g1)
         l1.addWidget(label("Photos and twin data are encrypted on this computer and locked to your Windows "
-                           "account. Nothing is uploaded. Nothing is used to train AI.", "muted"))
+                           "account. Nothing is used to train AI. Nothing is uploaded, except while Cloud Face is "
+                           "in use: then your face picture and camera frames go to the Cloud Face server for that "
+                           "call only and are not stored there. Standard and Pro never send your face anywhere.",
+                           "muted"))
         row = QHBoxLayout()
         exp = QPushButton("Export active twin...")
         exp.clicked.connect(self.export)

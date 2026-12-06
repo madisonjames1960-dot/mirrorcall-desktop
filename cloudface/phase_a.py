@@ -74,6 +74,41 @@ def tile(rgb: np.ndarray, label: str) -> np.ndarray:
     return t
 
 
+def _box(lm: np.ndarray, shape, grow: float = 1.6):
+    x0, y0 = lm[:, :2].min(0)
+    x1, y1 = lm[:, :2].max(0)
+    c, half = ((x0 + x1) / 2, (y0 + y1) / 2), max(x1 - x0, y1 - y0) * grow / 2
+    h, w = shape[:2]
+    return (int(max(0, c[0] - half)), int(max(0, c[1] - half)), int(min(w, c[0] + half)), int(min(h, c[1] + half)))
+
+
+def zoom_sheet(path: Path, frames, outs: dict, ref_lm, ref_shape, lm_lp) -> None:
+    """Face close-ups at 5 moments of the clip: rows = moments, columns = clip | Standard | LP | LP+smooth."""
+    n = len(frames)
+    if n == 0:
+        return
+    picks = sorted({min(n - 1, int(n * f)) for f in (0.1, 0.3, 0.5, 0.7, 0.95)})
+    rows = []
+    tracker = tracking.FaceTracker(static_image=True)
+    for i in picks:
+        cells = []
+        dl = tracker.process(frames[i])
+        src_box = _box(dl, frames[i].shape) if dl is not None else (0, 0, frames[i].shape[1], frames[i].shape[0])
+        x0, y0, x1, y1 = src_box
+        cells.append(cv2.resize(frames[i][y0:y1, x0:x1], (240, 240)))
+        for key, lm in (("std", ref_lm), ("raw", lm_lp), ("smooth", lm_lp)):
+            img = outs[key][i]
+            x0, y0, x1, y1 = _box(lm, img.shape, 1.5)
+            cells.append(cv2.resize(img[y0:y1, x0:x1], (240, 240)))
+        rows.append(np.hstack(cells))
+    tracker.close()
+    sheet = np.vstack(rows)
+    head = np.zeros((28, sheet.shape[1], 3), np.uint8)
+    for j, t in enumerate(("Your clip", "Standard", "LivePortrait", "LP + smoothing")):
+        cv2.putText(head, t, (8 + 240 * j, 20), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (255, 255, 255), 1, cv2.LINE_AA)
+    cv2.imwrite(str(path), cv2.cvtColor(np.vstack([head, sheet]), cv2.COLOR_RGB2BGR))
+
+
 def stats(ms: List[float]) -> Dict[str, float]:
     if not ms:
         return {}
@@ -225,7 +260,7 @@ def run(photo: str, clips: List[str], out: str, renderer: str = "liveportrait", 
                 first = len(t_raw) == 0
                 for key, r, times in (("raw", r_raw, t_raw), ("smooth", r_smooth, t_smooth)):
                     a = time.perf_counter()
-                    face = r.render(drv, reset=first)
+                    face = r.render(drv, reset=first, t=now)
                     times.append((time.perf_counter() - a) * 1000)
                     if face.shape[0] != out_size:
                         face = cv2.resize(face, (out_size, out_size), interpolation=cv2.INTER_AREA)
@@ -244,6 +279,7 @@ def run(photo: str, clips: List[str], out: str, renderer: str = "liveportrait", 
                 cv2.imwrite(str(out_dir / f"{name}_middle_frame.jpg"), row)
         if writer is not None:
             writer.release()
+        zoom_sheet(out_dir / f"{name}_faces.jpg", frames, outs, ref_lm, ref.shape, lm_lp)
         tracker.close()
         # ---- live (real-time) runs: what a call would really get ----
         live = {}
