@@ -149,3 +149,16 @@ def test_audio_delay_line():
     x = np.arange(BLOCK * 4, dtype=np.float32)
     out = np.concatenate([a._delayed(x[i:i + BLOCK]) for i in range(0, len(x), BLOCK)])
     assert np.array_equal(out[d:], x[:-d])
+
+
+def test_smiling_photo_wider_smile_has_no_dark_band(eng, face):
+    """Photo already shows teeth; driver smiles wider. Old engine painted a dark purple band
+    over the lower mouth (seen in the real-model comparison). The real teeth must stay visible."""
+    from mirrorcall.engines.lite_warp import _INNER
+    assert eng._ref_mouth is not None                  # the sample photo shows teeth
+    out = eng.render(_open_jaw(face[1], 8), EngineParams())
+    poly = np.round(eng._out_pts[_INNER]).astype(np.int32)
+    m = np.zeros(out.shape[:2], np.uint8)
+    cv2.fillPoly(m, [poly], 1)
+    inside = out[m > 0].astype(float)
+    assert inside.mean() > 140, f"mouth went dark: {inside.mean():.0f}"   # old engine: 116, fixed: 168
