@@ -1,6 +1,10 @@
 """Phase A test kit: it must run end to end and write a comparison video + report.
 Uses the stub renderer here (no GPU, no model files); on the GPU server it uses LivePortrait."""
 import json
+import os
+import shutil
+import subprocess
+import sys
 
 import cv2
 import numpy as np
@@ -49,3 +53,16 @@ def test_motion_smoother_calms_noise_but_follows_moves():
     for i in range(50, 75):
         moved = float(sm(info(30.0), i / 25)["yaw"])
     assert moved > 25, "a real head turn must still come through"
+
+
+@pytest.mark.skipif(sys.platform == "win32" or not shutil.which("bash"), reason="bash script, runs on the Linux GPU server")
+def test_cloud_server_bundle_is_valid(tmp_path):
+    from tools.make_cloud_bundle import build
+    out = build(tmp_path / "server.sh")
+    head = out.read_text().split("\n__PAYLOAD__\n")[0]
+    (tmp_path / "head.sh").write_text(head)
+    assert subprocess.run(["bash", "-n", str(tmp_path / "head.sh")]).returncode == 0
+    env = dict(os.environ, MIRRORCALL_BASE=str(tmp_path / "base"))
+    (tmp_path / "base").mkdir()
+    r = subprocess.run(["bash", str(out), "clean"], env=env, capture_output=True, text=True)
+    assert r.returncode == 0 and "deleted" in r.stdout

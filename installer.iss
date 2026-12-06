@@ -43,6 +43,10 @@ CloseApplications=yes
 [Files]
 Source: "dist\MirrorCall\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
 Source: "LICENSES.md"; DestDir: "{app}"; Flags: ignoreversion
+; Pro Pack (optional local GPU engine): its installer script and the face server it runs.
+; The 3 GB Pro Pack itself is NOT in this installer; it is downloaded only if the customer chooses it.
+Source: "pro_pack\install_pro_pack.ps1"; DestDir: "{app}\pro_pack"; Flags: ignoreversion
+Source: "cloudface\*.py"; DestDir: "{app}\cloudface"; Flags: ignoreversion
 ; OBS Studio installer: copied to a temporary folder only if OBS is missing, deleted afterwards.
 Source: "{#ObsInstaller}"; DestDir: "{tmp}"; DestName: "obs-setup.exe"; Flags: deleteafterinstall; Check: NeedsObs
 
@@ -54,6 +58,10 @@ Name: "{autodesktop}\MirrorCall"; Filename: "{app}\MirrorCall.exe"; Tasks: deskt
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut"
+
+[UninstallDelete]
+; the optional Pro Pack (downloaded later into the user's local app data)
+Type: filesandordirs; Name: "{localappdata}\MirrorCall\pro_pack"
 
 [Run]
 Filename: "{tmp}\obs-setup.exe"; Parameters: "/S"; StatusMsg: "Installing the MirrorCall camera (OBS Studio). This can take a minute..."; Flags: waituntilterminated; Check: NeedsObs

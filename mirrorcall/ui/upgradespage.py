@@ -4,9 +4,12 @@ Every button here does something real:
 - "Check again" re-reads the graphics card.
 - "Test" runs the engine on this computer and only switches it on if it is smooth.
 - "Request ... upgrade" opens WhatsApp to the seller with this computer's details filled in.
+- "Install Pro Pack" downloads the local GPU engine (opens a window with its progress),
+  then MirrorCall tests it here and switches it on only if it is smooth.
 """
 from __future__ import annotations
 
+import subprocess
 import threading
 from typing import Optional
 
@@ -14,9 +17,9 @@ from PySide6.QtCore import QTimer, QUrl
 from PySide6.QtGui import QDesktopServices
 import datetime
 
-from PySide6.QtWidgets import QGroupBox, QHBoxLayout, QLineEdit, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QCheckBox, QGroupBox, QHBoxLayout, QLineEdit, QPushButton, QVBoxLayout, QWidget
 
-from .. import cloud, upgrades
+from .. import cloud, pro_pack, upgrades
 from ..engines import ENGINES
 from .state import AppState
 from .widgets import label
@@ -37,6 +40,9 @@ class UpgradesPage(QWidget):
         self.open_url = lambda url: QDesktopServices.openUrl(QUrl(url))   # replaceable in tests
         self._test_result: Optional[upgrades.EngineTest] = None
         self._testing: Optional[str] = None
+        self._installer = None                       # the running Pro Pack install window
+        self.run_process = lambda cmd: subprocess.Popen(          # replaceable in tests
+            cmd, creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0))
         frame, lay = page_frame("Upgrades", "Better twin quality from powerful cloud servers - works on any laptop.")
 
         g0 = QGroupBox("Your twin engine now")
@@ -114,12 +120,19 @@ class UpgradesPage(QWidget):
         face_layout.addWidget(self.face_actions)
         self.code_msg = ""
         self.groups = {"hw": g1, "pro": g2}
+        # the seller's switch for the local Pro option (off = customers only see Cloud)
+        self.show_pro_chk = QCheckBox("Show the Pro option (uses this computer's own NVIDIA graphics card)")
+        self.show_pro_chk.setChecked(bool(getattr(self.st.settings, "show_pro_upgrade", False)))
+        self.show_pro_chk.toggled.connect(self._toggle_pro)
+        lay.addWidget(self.show_pro_chk)
         lay.addStretch()
         QVBoxLayout(self).addWidget(frame)
         self.layout().setContentsMargins(0, 0, 0, 0)
 
         self.timer = QTimer(self)
         self.timer.timeout.connect(self._poll_test)
+        self.install_timer = QTimer(self)
+        self.install_timer.timeout.connect(self._poll_install)
         self.pro = self.st.pro_check()
         self.refresh()
 
@@ -151,7 +164,11 @@ class UpgradesPage(QWidget):
 
         # ---- Pro ----
         test = self._pro_test()
-        if self._testing == "liveportrait":
+        if self._installer is not None:
+            txt = ("Installing the Pro Pack in the separate window… It downloads about 3 GB, so it can take "
+                   "10-40 minutes. MirrorCall tests it here as soon as it finishes.")
+            btn, enabled = "Installing…", False
+        elif self._testing == "liveportrait":
             txt, btn, enabled = "Testing Pro on this computer… (about a minute)", "Testing…", False
         elif self.pro_installed and test and test.get("ok"):
             txt = _c(f"✓ Pro is installed and runs smoothly here ({test['fps']:.0f} frames/s). It is used automatically.", GOOD)
@@ -167,8 +184,11 @@ class UpgradesPage(QWidget):
                 txt += "<br>" + _c("This computer can't run it smoothly - use Cloud instead.", WARN)
         elif pro.hardware_ok:
             txt = _c("✓ Good news: this computer can run Pro.", GOOD) + "<br>" + \
-                  _c("Request the Pro upgrade. After it is installed, MirrorCall tests it here and switches it on.", MUTED)
-            btn, enabled = "Request Pro upgrade", True
+                  _c("Install the Pro Pack (about 3 GB download, 10 GB free disk needed). MirrorCall then tests it "
+                     "here and switches it on only if it is smooth.", MUTED)
+            if self._install_note:
+                txt += "<br>" + _c(self._install_note, WARN)
+            btn, enabled = "Install Pro Pack", True
         else:
             txt = _c("This computer can't run Pro smoothly.", WARN) + "<br>" + \
                   _c("Use the Cloud option below to get the better quality anyway.", MUTED)
@@ -270,11 +290,50 @@ class UpgradesPage(QWidget):
     def request(self, kind: str) -> None:
         self.open_url(upgrades.request_link(self.st.settings.upgrade_contact, kind, self.st.hw, self.pro))
 
+    _install_note = ""
+
+    def _toggle_pro(self, on: bool) -> None:
+        self.st.settings.show_pro_upgrade = bool(on)
+        self.st.settings.save()
+        self.refresh()
+
     def pro_action(self) -> None:
         if self.pro_installed:
             self.start_test("liveportrait")
         else:
-            self.request("pro")
+            self.start_install()
+
+    def start_install(self) -> None:
+        if self.st.session_running:
+            self.pro_lbl.setText(_c("Stop the live session first, then install.", WARN))
+            return
+        pro_pack.server().stop()                     # its files are replaced by the install
+        try:
+            self._installer = self.run_process(pro_pack.install_command())
+        except OSError as e:
+            self._install_note = f"Could not start the installer: {e}"
+            self.refresh()
+            return
+        self._install_note = ""
+        self.refresh()
+        self.install_timer.start(2000)
+
+    def _poll_install(self) -> None:
+        p = self._installer
+        if p is None:
+            self.install_timer.stop()
+            return
+        if p.poll() is None:
+            return                                   # still installing
+        self.install_timer.stop()
+        self._installer = None
+        if p.returncode == 0 and self.pro_installed:
+            self.refresh()
+            self.start_test("liveportrait")          # installed: prove it is smooth here first
+        else:
+            self._install_note = ("The Pro Pack install did not finish. The window showed why; "
+                                  "you can try again. Standard and Cloud still work.")
+            self.refresh()
 
     def start_test(self, name: str) -> None:
         if self.st.session_running:

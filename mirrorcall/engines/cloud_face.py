@@ -26,6 +26,7 @@ class CloudFaceEngine(TwinEngine):
     description = "Photo-real face and head, made on a powerful cloud graphics server."
     rank = 20
     needs_test = True        # only used after a real connection test passes
+    STALL_S = STALL_S
     wants_camera = True      # gets your face crop from the webcam every frame
 
     def __init__(self, quality: str = "medium", code=None, client_factory=None, out_size: int = 384):
@@ -106,7 +107,7 @@ class CloudFaceEngine(TwinEngine):
             self._last = self._paste.apply(got[1])
             self._shown_sent_at = got[3] if len(got) > 3 else got[2]
         elif (driver_landmarks is not None and self._sending_since is not None
-              and now - self._last_new > STALL_S and now - self._sending_since > STALL_S):
+              and now - self._last_new > self.STALL_S and now - self._sending_since > self.STALL_S):
             raise RuntimeError("Cloud Face stopped answering (slow or lost internet).")
         return self._last
 
