@@ -92,7 +92,7 @@ class MeshWarper:
         # pixel centres of the small map expressed in full-size coordinates
         self.gx = (xs + 0.5) / map_scale - 0.5
         self.gy = (ys + 0.5) / map_scale - 0.5
-        self._idx = np.empty((self.mh, self.mw), np.uint16)
+        self._idx = np.empty((self.mh, self.mw), np.int32)
         self._src_tris = self.src[self.tris]  # (n,3,2)
 
     def maps(self, dst_points: np.ndarray, depth: Optional[np.ndarray] = None):
@@ -107,24 +107,23 @@ class MeshWarper:
         a = np.linalg.pinv(x.astype(np.float64)) @ self._src_tris.astype(np.float64)  # (n,3,2)
         a = a.astype(np.float32)
         # rasterise triangle ids on the small grid
-        self._idx.fill(65535)
-        small = dt * self.map_scale
+        self._idx.fill(n)                                  # n = "outside every triangle"
+        small = np.round(dt * self.map_scale).astype(np.int32)
         order = range(n) if depth is None else np.argsort(-np.asarray(depth, np.float64)[self.tris].mean(1),
                                                          kind="stable")
         for i in order:
-            tri = np.round(small[i]).astype(np.int32)
-            # paint the edges first so rounding never leaves 1-pixel gaps between triangles,
-            # then the inside, so a far triangle's edge never shows on top of a near one
+            tri = small[i]
+            # paint the edges too, so rounding never leaves 1-pixel gaps between triangles
             cv2.polylines(self._idx, [tri], True, int(i), 1)
             cv2.fillConvexPoly(self._idx, tri, int(i))
+        # per-pixel affine from small per-triangle tables (row n = identity, for pixels outside)
+        coef = np.zeros((6, n + 1), np.float32)
+        coef[:, :n] = a.transpose(2, 1, 0).reshape(6, n)  # (sx: ax, bx, cx), (sy: ay, by, cy)
+        coef[[0, 4], n] = 1.0
         idx = self._idx
-        inside = idx != 65535
-        safe = np.where(inside, idx, 0)
-        ai = a[safe]                              # (mh,mw,3,2)
-        mx = ai[..., 0, 0] * self.gx + ai[..., 1, 0] * self.gy + ai[..., 2, 0]
-        my = ai[..., 0, 1] * self.gx + ai[..., 1, 1] * self.gy + ai[..., 2, 1]
-        mx = np.where(inside, mx, self.gx)
-        my = np.where(inside, my, self.gy)
+        c = [np.take(coef[k], idx) for k in range(6)]
+        mx = c[0] * self.gx + c[1] * self.gy + c[2]
+        my = c[3] * self.gx + c[4] * self.gy + c[5]
         if self.map_scale != 1.0:
             mx = cv2.resize(mx, (self.w, self.h), interpolation=cv2.INTER_LINEAR)
             my = cv2.resize(my, (self.w, self.h), interpolation=cv2.INTER_LINEAR)

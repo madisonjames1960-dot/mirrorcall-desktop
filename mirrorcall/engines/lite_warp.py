@@ -189,7 +189,7 @@ class LiteWarpEngine(TwinEngine):
     def add_view(self, rgb: np.ndarray, landmarks: np.ndarray) -> None:
         """Add a photo of the same person with the head turned to one side."""
         v = LiteWarpEngine()
-        v.work_size, v.map_scale = self.work_size, self.map_scale
+        v.work_size, v.map_scale = self.work_size, 0.5   # side photo only fills the soft-edged face area
         v.load_reference(rgb, landmarks)
         self._views.append({"eng": v, "photo_yaw": T.metrics(landmarks).yaw, "frames": [], "yaws": [],
                             "cal_yaw": None, "align": None})
