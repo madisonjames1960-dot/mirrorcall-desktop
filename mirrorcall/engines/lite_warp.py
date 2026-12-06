@@ -17,13 +17,23 @@ import cv2
 import numpy as np
 
 from .. import tracking as T
-from ..geometry import MeshWarper, apply_affine, border_points, delaunay, invert_affine, similarity
+from ..geometry import MeshWarper, apply_affine, border_points, delaunay, invert_affine, similarity, similarity3d
 from .base import EngineParams, TwinEngine
 
-QUALITY_SIZE = {"low": 384, "medium": 512, "high": 640}
+QUALITY_SIZE = {"low": 448, "medium": 576, "high": 720}   # twin's working size (longest side, pixels)
+# warp-map detail: full size gives clean edges between mesh triangles; "low" keeps the cheaper half-size map
+MAP_SCALE = {"low": 0.5, "medium": 1.0, "high": 1.0}
 # Head-only motion: the face follows the head fully; two soft rings around it follow less and
 # the picture edges not at all, so shoulders and background stay still (like a real person).
 RINGS = ((1.45, 0.85), (2.3, 0.30))   # (size vs. face outline, how much it follows the head)
+MAX_TURN = math.radians(35)            # biggest head turn/nod shown; beyond this a flat photo can't look right
+MAX_ROLL = 0.45                        # biggest sideways tilt (radians)
+# mouth/eyelid drawing switches on and off at different levels (hysteresis), so tracking noise can't flicker it
+MOUTH_ON, MOUTH_OFF = 0.035, 0.02
+LID_ON, LID_OFF = 0.35, 0.28
+# photo already shows teeth: the face mesh moves those real teeth, which looks right for smiles and
+# talking. Only a really wide-open mouth gets a dark mouth with the real teeth at natural size.
+TEETH_PHOTO_WIDE = 0.15
 
 _POS = {lm: i for i, lm in enumerate(T.MESH_POINTS)}
 _RIGID = [_POS[i] for i in T.RIGID_POINTS if i in _POS]
@@ -42,16 +52,32 @@ _EYES = [
 ]
 
 
+# several lip / eyelid point pairs averaged: one pair is only a few pixels apart, so 1 px of
+# tracking noise made the "mouth open" and "eye closed" decisions flicker
+_MOUTH_PAIRS = [(_POS[a], _POS[b]) for a, b in ((13, 14), (82, 87), (312, 317), (81, 178), (311, 402))]
+_LID_PAIRS = [
+    [(_POS[a], _POS[b]) for a, b in ((159, 145), (158, 153), (160, 144), (157, 154), (161, 163))],
+    [(_POS[a], _POS[b]) for a, b in ((386, 374), (385, 380), (387, 373), (384, 381), (388, 390))],
+]
+
+
+def _pair_ratio(p, pairs, c, d) -> float:
+    gap = np.mean([np.linalg.norm(p[a] - p[b]) for a, b in pairs])
+    return float(gap / (np.linalg.norm(p[c] - p[d]) + 1e-6))
+
+
 class LiteWarpEngine(TwinEngine):
     name = "lite"
     title = "Standard (any laptop)"
     description = "Animates your photo with a face mesh. Runs on any laptop. Free."
 
     def __init__(self, quality: str = "medium"):
-        self.work_size = QUALITY_SIZE.get(quality, 512)
+        self.work_size = QUALITY_SIZE.get(quality, QUALITY_SIZE["medium"])
+        self.map_scale = MAP_SCALE.get(quality, 1.0)
         self._ref: Optional[np.ndarray] = None
         self._r0: Optional[np.ndarray] = None
         self._d0: Optional[np.ndarray] = None
+        self._d0_3d: Optional[np.ndarray] = None
         self._a = None            # similarity driver-neutral -> reference
         self._a_scale = 1.0
         self._a_angle = 0.0
@@ -89,13 +115,21 @@ class LiteWarpEngine(TwinEngine):
         pts = landmarks[T.MESH_POINTS, :2].astype(np.float32) * s
         self._ref = np.ascontiguousarray(rgb)
         self._r0 = pts
+        # the photo's own 3D face shape (MediaPipe gives depth too): used to turn the face correctly
+        self._r0_3d = landmarks[T.MESH_POINTS, :3].astype(np.float64) * s
+        self._mouth_shown = False
+        self._lids_shown = [False, False]
         self._border = border_points(w, h, per_side=4)
         self._rings = self._make_rings(pts, w, h)
         src = np.vstack([pts] + [r for r, _ in self._rings] + [self._border])
-        self._warper = MeshWarper(src, delaunay(src), (w, h), map_scale=0.5)
+        self._warper = MeshWarper(src, delaunay(src), (w, h), map_scale=self.map_scale)
         self._face_size = float(np.linalg.norm(pts[_POS[10]] - pts[_POS[152]]))
         self._center = pts[_RIGID].mean(0)
         self._mouth_rest = self._mouth_ratio(pts)
+        self._mouth_rest_avg = _pair_ratio(pts, _MOUTH_PAIRS, _ML, _MR)
+        self._lid_rest = [_pair_ratio(pts, _LID_PAIRS[k], ids[2], ids[3]) for k, (_, _, ids) in enumerate(_EYES)]
+        self._sig_mouth = 0.0
+        self._sig_lids = [0.0, 0.0]
         # if the photo shows teeth, keep that real texture and move it with the upper lip
         self._ref_mouth = None
         if self._mouth_rest > 0.04:
@@ -144,6 +178,7 @@ class LiteWarpEngine(TwinEngine):
 
     def set_neutral(self, driver_landmarks: np.ndarray) -> None:
         self._d0 = driver_landmarks[T.MESH_POINTS, :2].astype(np.float32)
+        self._d0_3d = driver_landmarks[T.MESH_POINTS, :3].astype(np.float64)
         self._d0_full = driver_landmarks.astype(np.float32).copy()
         m = T.metrics(driver_landmarks)
         self._y0, self._dmouth0, self._ys = m.yaw, m.mouth_open, None
@@ -157,7 +192,7 @@ class LiteWarpEngine(TwinEngine):
     def add_view(self, rgb: np.ndarray, landmarks: np.ndarray) -> None:
         """Add a photo of the same person with the head turned to one side."""
         v = LiteWarpEngine()
-        v.work_size = self.work_size
+        v.work_size, v.map_scale = self.work_size, 0.5   # side photo only fills the soft-edged face area
         v.load_reference(rgb, landmarks)
         self._views.append({"eng": v, "photo_yaw": T.metrics(landmarks).yaw, "frames": [], "yaws": [],
                             "cal_yaw": None, "align": None})
@@ -174,10 +209,12 @@ class LiteWarpEngine(TwinEngine):
         if other is None or other._d0 is None:
             return
         self._d0, self._y0, self._dmouth0 = other._d0, other._y0, other._dmouth0
+        self._d0_3d = other._d0_3d
         self._fit_neutral()
         for mine, old in zip(self._views, other._views):
             if old["cal_yaw"] is not None and old["eng"]._d0 is not None:
                 mine["eng"]._d0 = old["eng"]._d0
+                mine["eng"]._d0_3d = old["eng"]._d0_3d
                 mine["eng"]._fit_neutral()
                 mine["cal_yaw"] = old["cal_yaw"]
 
@@ -251,35 +288,61 @@ class LiteWarpEngine(TwinEngine):
         return float(np.linalg.norm(p[_UP] - p[_LO]) / (np.linalg.norm(p[_ML] - p[_MR]) + 1e-6))
 
     # ---------- per frame ----------
-    def target_points(self, driver_landmarks: np.ndarray, params: EngineParams):
-        """Return (local mesh points in reference space, global 2x3 head transform)."""
-        dm = driver_landmarks[T.MESH_POINTS, :2].astype(np.float32)
-        # 1) head pose of driver relative to its neutral face (rigid points only)
-        s_mat, s_scale, s_angle = similarity(self._d0[_RIGID], dm[_RIGID])
-        # 2) expression = what is left after removing head pose
-        local = apply_affine(invert_affine(s_mat), dm) - self._d0
+    def _pose(self, driver_landmarks: np.ndarray, params: EngineParams):
+        """Split the driver's movement into (expression in reference space, head rotation, scale, shift).
+
+        Head pose is measured in 3D on points that don't move with expression. Doing it in 2D (as
+        before) mistook every left/right turn and nod for a change of expression, which squeezed
+        the face and changed eye/mouth size.
+        """
+        d3 = driver_landmarks[T.MESH_POINTS, :3].astype(np.float64)
+        r, s_scale, mu0, mu1 = similarity3d(self._d0_3d[_RIGID], d3[_RIGID])
+        local = ((d3 - mu1) / max(s_scale, 1e-6)) @ r + mu0 - self._d0_3d      # expression only, 3D
         rot = np.array([[math.cos(self._a_angle), -math.sin(self._a_angle)],
-                        [math.sin(self._a_angle), math.cos(self._a_angle)]], np.float32)
-        delta = (local @ rot.T) * self._a_scale
+                        [math.sin(self._a_angle), math.cos(self._a_angle)]])
+        delta = np.empty_like(local)
+        delta[:, :2] = (local[:, :2] @ rot.T) * self._a_scale
+        delta[:, 2] = local[:, 2] * self._a_scale
         gain = params.expression_gain if params.animate_face else 0.0
         delta *= gain
+        # shape-safe limit: shrink the WHOLE expression evenly, so lips/eyes keep their shape
         limit = params.max_deform * self._face_size
-        norms = np.linalg.norm(delta, axis=1, keepdims=True)
-        delta = np.where(norms > limit, delta * (limit / (norms + 1e-6)), delta)
-        tgt = self._r0 + delta
-        # 3) head pose moved into reference space, softened and clamped
+        biggest = float(np.linalg.norm(delta[:, :2], axis=1).max())
+        if biggest > limit:
+            delta *= limit / biggest
+        # head rotation, moved into the photo's frame (the photo may be tilted vs. the camera)
+        a3 = np.eye(3)
+        a3[:2, :2] = rot
+        r_ref = a3 @ r @ a3.T
         hg = params.head_motion_gain if params.animate_face else 0.0
-        angle = max(-0.45, min(0.45, s_angle * hg))
+        rvec = cv2.Rodrigues(r_ref)[0].ravel() * hg
+        rvec[:2] = np.clip(rvec[:2], -MAX_TURN, MAX_TURN)       # turn (y) and nod (x)
+        rvec[2] = np.clip(rvec[2], -MAX_ROLL, MAX_ROLL)          # sideways tilt
+        r_ref = cv2.Rodrigues(rvec)[0]
         scale = max(0.85, min(1.2, s_scale ** hg))
-        c_d0 = self._d0[_RIGID].mean(0)
-        move = apply_affine(s_mat, c_d0[None])[0] - c_d0
-        move = (move @ rot.T) * self._a_scale * hg
+        move = ((mu1 - mu0)[:2] @ rot.T) * self._a_scale * hg
         w, h = self._ref.shape[1], self._ref.shape[0]
         move = np.clip(move, [-0.15 * w, -0.15 * h], [0.15 * w, 0.15 * h])
+        return delta, r_ref, scale, move
+
+    def target_points(self, driver_landmarks: np.ndarray, params: EngineParams):
+        """Return (local mesh points in reference space, global 2x3 head transform)."""
+        delta, r_ref, scale, move = self._pose(driver_landmarks, params)
+        tgt = (self._r0 + delta[:, :2]).astype(np.float32)
+        angle = math.atan2(r_ref[1, 0], r_ref[0, 0])
         g = cv2.getRotationMatrix2D((float(self._center[0]), float(self._center[1])),
                                     -math.degrees(angle), scale).astype(np.float32)
-        g[:, 2] += move
+        g[:, 2] += move.astype(np.float32)
         return tgt, g
+
+    def _posed_face(self, driver_landmarks: np.ndarray, params: EngineParams):
+        """The photo's own 3D face with your expression, turned like your head. Returns (xy, depth)."""
+        delta, r_ref, scale, move = self._pose(driver_landmarks, params)
+        p = self._r0_3d + delta
+        c = self._r0_3d[_RIGID].mean(0)
+        q = (p - c) @ r_ref.T * scale + c
+        q[:, :2] += move
+        return q[:, :2].astype(np.float32), q[:, 2]
 
     def render(self, driver_landmarks: Optional[np.ndarray], params: EngineParams) -> np.ndarray:
         if self._ref is None:
@@ -392,12 +455,16 @@ class LiteWarpEngine(TwinEngine):
         return cv2.GaussianBlur(mask, (k * 2 + 1, k * 2 + 1), 0)[..., None]
 
     def _render_front(self, driver_landmarks: np.ndarray, params: EngineParams) -> np.ndarray:
-        tgt, g = self.target_points(driver_landmarks, params)
-        face = apply_affine(g, tgt)
+        face, depth = self._posed_face(driver_landmarks, params)
         self._out_pts = face
+        # hair/neck rings follow the head's overall move (fitted on the stable points)
+        g, _, _ = similarity(self._r0[_RIGID], face[_RIGID])
         ident = np.array([[1, 0, 0], [0, 1, 0]], np.float32)
         rings = [apply_affine(ident + follow * (g - ident), r) for r, follow in self._rings]
-        out = self._warper.warp(self._ref, np.vstack([face] + rings + [self._border]))
+        far = float(depth.max()) + 10 * self._face_size          # rings and edges sit behind the face
+        n_other = sum(len(r) for r in rings) + len(self._border)
+        out = self._warper.warp(self._ref, np.vstack([face] + rings + [self._border]),
+                                np.concatenate([depth, np.full(n_other, far)]))
         self._draw_mouth(out, face)
         self._draw_eyelids(out, face)
         self._last = out
@@ -405,7 +472,11 @@ class LiteWarpEngine(TwinEngine):
 
     def _draw_mouth(self, img: np.ndarray, pts: np.ndarray) -> None:
         opening = self._mouth_ratio(pts) - self._mouth_rest
-        if opening < 0.03:
+        # decide with a steadier signal: several lip pairs, lightly smoothed over time
+        raw = _pair_ratio(pts, _MOUTH_PAIRS, _ML, _MR) - self._mouth_rest_avg
+        self._sig_mouth += 0.5 * (raw - self._sig_mouth)
+        self._mouth_shown = self._sig_mouth > (MOUTH_OFF if self._mouth_shown else MOUTH_ON)
+        if not self._mouth_shown:
             return
         poly = np.round(pts[_INNER]).astype(np.int32)
         x, y, bw, bh = cv2.boundingRect(poly)
@@ -421,10 +492,12 @@ class LiteWarpEngine(TwinEngine):
         yy = np.linspace(0.0, 1.0, roi.shape[0], dtype=np.float32)[:, None, None]
         cavity = np.array((70, 32, 36), np.float32) * (1 - yy) + np.array((28, 10, 14), np.float32) * yy
         cavity = np.broadcast_to(cavity, roi.shape).copy()
-        if self._ref_mouth is None:
-            cavity = self._synthetic_teeth(cavity, pts, opening, x0, y0)
+        mask = cv2.GaussianBlur(mask, (5, 5), 0)
         if self._ref_mouth is not None:
-            # real teeth from the photo, attached to the upper lip
+            extra = opening - TEETH_PHOTO_WIDE
+            if extra <= 0:
+                return          # smiles/talking: the photo's own teeth, moved by the face mesh, look right
+            # wide open: dark mouth behind, real teeth at their natural size hanging from the upper lip
             src_img, src_mask, src_up = self._ref_mouth
             m_aff, _, _ = similarity(src_up, pts[_UPPER_INNER])
             m_aff[:, 2] -= (x0, y0)
@@ -434,8 +507,10 @@ class LiteWarpEngine(TwinEngine):
             tmask = cv2.warpAffine(src_mask, m_aff, size, flags=cv2.INTER_LINEAR).astype(np.float32) / 255
             tmask = cv2.GaussianBlur(tmask, (3, 3), 0)[..., None]
             cavity = cavity * (1 - tmask) + teeth * tmask
-        mask = cv2.GaussianBlur(mask, (5, 5), 0)
-        strength = min(1.0, opening / 0.08)
+            strength = float(np.clip(extra / 0.08, 0.0, 1.0))
+        else:
+            cavity = self._synthetic_teeth(cavity, pts, opening, x0, y0)
+            strength = float(np.clip((opening - MOUTH_OFF) / 0.06, 0.0, 1.0))
         m = (mask * strength)[..., None]
         img[y0:y1, x0:x1] = (roi * (1 - m) + cavity * m).astype(np.uint8)
 
@@ -490,13 +565,16 @@ class LiteWarpEngine(TwinEngine):
 
     def _draw_eyelids(self, img: np.ndarray, pts: np.ndarray) -> None:
         """When the eye closes, cover the squeezed eyeball with eyelid skin and a lash line."""
-        for (ring, upper, ids), (ref_open, skin) in zip(_EYES, self._eye_ref):
+        for k, ((ring, upper, ids), (ref_open, skin)) in enumerate(zip(_EYES, self._eye_ref)):
             if ref_open < 1e-3:
                 continue
             closure = 1.0 - self._open_ratio(pts, ids) / ref_open
-            if closure < 0.35:
+            raw = 1.0 - _pair_ratio(pts, _LID_PAIRS[k], ids[2], ids[3]) / max(self._lid_rest[k], 1e-6)
+            self._sig_lids[k] += 0.5 * (raw - self._sig_lids[k])
+            self._lids_shown[k] = self._sig_lids[k] > (LID_OFF if self._lids_shown[k] else LID_ON)
+            if not self._lids_shown[k]:
                 continue
-            a = min(1.0, (closure - 0.35) / 0.4)
+            a = float(np.clip((closure - LID_OFF) / 0.45, 0.0, 1.0))
             poly = pts[ring]
             ew = float(np.linalg.norm(pts[ids[2]] - pts[ids[3]]))
             # grow the outline a little so no white of the eye peeks through

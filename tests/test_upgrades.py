@@ -187,12 +187,26 @@ def test_page_simple_laptop_pro_hidden_when_switched_on(monkeypatch):
     assert not page.pro_btn.isEnabled() and page.pro_btn.isHidden() and "can't run Pro" in page.pro_lbl.text()
 
 
-def test_page_gpu_laptop_offers_pro(monkeypatch):
+def test_page_gpu_laptop_offers_pro_install(monkeypatch, tmp_path):
+    monkeypatch.setenv("MIRRORCALL_PRO_PACK", str(tmp_path / "pack"))
     st, page, opened = _page(monkeypatch, [upgrades.Gpu("NVIDIA GeForce RTX 4060", 8.0)])
-    assert page.pro_btn.isEnabled() and page.pro_btn.text() == "Request Pro upgrade"
-    assert "can run Pro" in page.pro_lbl.text()
+    assert page.pro_btn.isEnabled() and page.pro_btn.text() == "Install Pro Pack"
+    assert "can run Pro" in page.pro_lbl.text() and "3 GB" in page.pro_lbl.text()
+
+    class Proc:                                   # the install window, finishing with an error
+        returncode = None
+        def poll(self): return self.returncode
+    started = []
+    proc = Proc()
+    page.run_process = lambda cmd: started.append(cmd) or proc
     page.pro_btn.click()
-    assert "Pro" in opened[0]
+    assert "install_pro_pack.ps1" in " ".join(started[0]) and str(tmp_path / "pack") in started[0]
+    assert page.pro_btn.text() == "Installing…" and not page.pro_btn.isEnabled()
+    page._poll_install()                          # still running: nothing changes
+    assert page.pro_btn.text() == "Installing…"
+    proc.returncode = 1
+    page._poll_install()
+    assert page.pro_btn.text() == "Install Pro Pack" and "did not finish" in page.pro_lbl.text()
 
 
 def test_page_tests_installed_pro_then_switches_it_on(monkeypatch, pro_installed):
@@ -225,3 +239,24 @@ def test_page_failed_pro_test_points_to_cloud(monkeypatch, pro_installed):
         time.sleep(0.05)
     assert "did not pass" in page.pro_lbl.text() and "Cloud" in page.pro_lbl.text()
     assert st.chosen_engine() == "lite"
+
+
+def test_page_pro_install_success_runs_the_test(monkeypatch, pro_installed):
+    monkeypatch.setattr(upgrades, "PASS_FPS", 1.0)
+    st, page, opened = _page(monkeypatch, [upgrades.Gpu("NVIDIA GeForce RTX 4060", 8.0)])
+
+    class Done:
+        returncode = 0
+        def poll(self): return 0
+    page._installer = Done()
+    page._poll_install()
+    assert page._testing == "liveportrait"         # installed -> proven here before it is used
+
+
+def test_show_pro_switch(monkeypatch):
+    st, page, opened = _page(monkeypatch, [], show_pro=False)
+    page.show()
+    assert not page.groups["pro"].isVisible()
+    page.show_pro_chk.setChecked(True)
+    assert st.settings.show_pro_upgrade and page.groups["pro"].isVisible()
+    page.close()

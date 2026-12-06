@@ -107,6 +107,23 @@ class AudioRouter:
         self.error: Optional[str] = None
         self.on_level: Optional[Callable[[float], None]] = None
         self.muted = False
+        # voice delay line (to wait for a Cloud Face picture that arrives late)
+        self._delay_buf = np.zeros(int(SAMPLE_RATE * 0.6) + BLOCK, np.float32)
+        self._delay_pos = 0
+        self._delay = 0                                 # samples
+
+    def set_delay(self, seconds: float) -> None:
+        """Hold the voice back by this long (0..0.5 s) so it matches a late picture."""
+        self._delay = int(np.clip(seconds, 0.0, 0.5) * SAMPLE_RATE)
+
+    def _delayed(self, y: np.ndarray) -> np.ndarray:
+        n, buf = len(y), self._delay_buf
+        size = len(buf)
+        idx = (self._delay_pos + np.arange(n)) % size
+        buf[idx] = y
+        out = buf[(idx - self._delay) % size].copy()
+        self._delay_pos = (self._delay_pos + n) % size
+        return out
 
     def _callback(self, indata, outdata, frames, time_info, status):
         x = indata[:, 0].astype(np.float32, copy=True)
@@ -126,6 +143,10 @@ class AudioRouter:
             except Exception as e:  # fall back to the real voice, never go silent
                 self.converter_failed = True
                 log.error("Voice converter failed, using original voice: %s", e)
+        if self._delay:
+            y = self._delayed(y)
+        else:
+            self._delayed(y)                          # keep the line filled, so switching on is smooth
         outdata[:] = np.repeat(y[:, None], outdata.shape[1], axis=1)
 
     def start(self) -> bool:

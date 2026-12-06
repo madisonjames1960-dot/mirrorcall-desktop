@@ -16,7 +16,7 @@ env:
 jobs:
   build:
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     defaults:
       run:
         shell: pwsh
@@ -100,14 +100,6 @@ jobs:
           $r = Get-Content selfcheck-installed.json | ConvertFrom-Json
           if ($p.ExitCode -ne 0 -or -not $r.ok) { throw "Installed self-check failed (exit $($p.ExitCode))" }
 
-      - name: Uninstall test
-        run: |
-          $u = "$env:ProgramFiles\MirrorCall\unins000.exe"
-          $p = Start-Process $u -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait -PassThru
-          Start-Sleep -Seconds 3
-          if (Test-Path "$env:ProgramFiles\MirrorCall\MirrorCall.exe") { throw "Uninstall left MirrorCall.exe behind" }
-          "Uninstalled cleanly (exit $($p.ExitCode))"
-
       - name: Upload installer
         uses: actions/upload-artifact@v6
         with:
@@ -115,6 +107,36 @@ jobs:
           path: Output/MirrorCall-Setup-*.exe
           retention-days: 30
           compression-level: 0
+
+      - name: Pro Pack - install it like a customer, then run the INSTALLED app's Pro engine with real LivePortrait
+        # Build machines have no NVIDIA card, so the processor-only Pro Pack is installed (-Cpu).
+        # This proves the download/install script, the private Python, the real model files and the
+        # app <-> private face server path end to end. GPU speed must be tested on a real NVIDIA PC.
+        run: |
+          $app = "$env:ProgramFiles\MirrorCall"
+          $pack = "$env:RUNNER_TEMP\pro_pack"
+          & powershell -NoProfile -ExecutionPolicy Bypass -File "$app\pro_pack\install_pro_pack.ps1" -Dest $pack -AppDir $app -Cpu -NoPause
+          $code = $LASTEXITCODE
+          Copy-Item "$env:TEMP\MirrorCall-ProPack-install.log" propack-install.log -ErrorAction SilentlyContinue
+          Get-Content propack-install.log -ErrorAction SilentlyContinue
+          if ($code -ne 0) { throw "Pro Pack install failed" }
+          $env:PATH = "$env:SystemRoot\system32;$env:SystemRoot;$env:SystemRoot\System32\Wbem;$env:SystemRoot\System32\WindowsPowerShell\v1.0"
+          $env:MIRRORCALL_PRO_PACK = $pack
+          $env:MIRRORCALL_PRO_ALLOW_CPU = "1"
+          $p = Start-Process "$app\MirrorCall.exe" -ArgumentList "--pro-check","$PWD\pro-check.json" -Wait -PassThru
+          Get-Content pro-check.json
+          Get-Content "$pack\server.log" -Tail 30 -ErrorAction SilentlyContinue
+          if (Test-Path pro-check.jpg) { "PREVIEW-BEGIN pro-check.jpg"; [Convert]::ToBase64String([IO.File]::ReadAllBytes("pro-check.jpg")); "PREVIEW-END" }
+          $r = Get-Content pro-check.json | ConvertFrom-Json
+          if ($p.ExitCode -ne 0 -or -not $r.ok) { throw "Pro engine end-to-end check failed" }
+
+      - name: Uninstall test
+        run: |
+          $u = "$env:ProgramFiles\MirrorCall\unins000.exe"
+          $p = Start-Process $u -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait -PassThru
+          Start-Sleep -Seconds 3
+          if (Test-Path "$env:ProgramFiles\MirrorCall\MirrorCall.exe") { throw "Uninstall left MirrorCall.exe behind" }
+          "Uninstalled cleanly (exit $($p.ExitCode))"
 
       - name: Upload reports
         if: always()
@@ -124,4 +146,65 @@ jobs:
           path: |
             selfcheck-*.json
             install.log
+            pro-check.json
+            pro-check.jpg
+            propack-install.log
           retention-days: 14
+
+  # Real LivePortrait (real model files) on the sample face, driven by LivePortrait's own example
+  # videos: makes side-by-side quality videos (Standard vs LivePortrait) and the one-file cloud
+  # server. Runs on a processor, so its SPEED numbers mean nothing; quality and correctness do.
+  liveportrait-quality:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install "torch==2.5.1" --index-url https://download.pytorch.org/whl/cpu
+          pip install "mediapipe==0.10.21" "opencv-contrib-python==4.10.0.84" "numpy==1.26.4" "scipy==1.13.1" \
+            pyyaml rich "aiohttp==3.14.5" cryptography psutil
+          sudo apt-get install -y -qq libgl1 > /dev/null
+      - name: LivePortrait code and model files (prints their SHA-256 for pinning)
+        run: |
+          curl -fsSL -o lp.zip https://github.com/KlingTeam/LivePortrait/archive/9b294b3d0536135442ea73cb01e6cb3ca7029dd3.zip
+          python -c "import zipfile; zipfile.ZipFile('lp.zip').extractall('.')"
+          mv LivePortrait-9b294b3d0536135442ea73cb01e6cb3ca7029dd3 LivePortrait
+          for w in base_models/appearance_feature_extractor.pth base_models/motion_extractor.pth base_models/spade_generator.pth base_models/warping_module.pth retargeting_models/stitching_retargeting_module.pth; do
+            mkdir -p "LivePortrait/pretrained_weights/liveportrait/$(dirname $w)"
+            curl -fsSL --retry 3 -o "LivePortrait/pretrained_weights/liveportrait/$w" "https://huggingface.co/KwaiVGI/LivePortrait/resolve/main/liveportrait/$w"
+          done
+          (cd LivePortrait/pretrained_weights/liveportrait && sha256sum */*.pth) | tee weights-sha256.txt
+          curl -fsSL -o py.zip https://www.python.org/ftp/python/3.11.9/python-3.11.9-embed-amd64.zip && sha256sum py.zip | tee -a weights-sha256.txt
+      - name: Quality videos - Standard vs LivePortrait (real model)
+        run: |
+          mkdir -p qa_in
+          python -c "import cv2; from mirrorcall.benchmark import sample_face; cv2.imwrite('qa_in/me.jpg', cv2.cvtColor(sample_face(), cv2.COLOR_RGB2BGR))"
+          cp LivePortrait/assets/examples/driving/d0.mp4 qa_in/talk_d0.mp4
+          cp LivePortrait/assets/examples/driving/d6.mp4 qa_in/move_d6.mp4
+          LIVEPORTRAIT_DIR=$PWD/LivePortrait python -m cloudface.phase_a --photo qa_in/me.jpg --out qa_out --max-frames 30
+          cat qa_out/report.txt
+          # small previews in the log (artifact storage is not reachable from every review tool)
+          for f in qa_out/*_faces.jpg; do
+            python -c "import cv2,sys; i=cv2.imread(sys.argv[1]); cv2.imwrite('p.jpg',i,[cv2.IMWRITE_JPEG_QUALITY,75])" "$f"
+            echo "PREVIEW-BEGIN $f"; base64 -w0 p.jpg; echo; echo "PREVIEW-END"
+          done
+      - name: One-file cloud server
+        run: python tools/make_cloud_bundle.py
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: liveportrait-quality
+          path: |
+            qa_out/
+            weights-sha256.txt
+          retention-days: 14
+      - uses: actions/upload-artifact@v6
+        with:
+          name: MirrorCall-CloudFace-Server
+          path: dist/MirrorCall-CloudFace-Server.sh
+          retention-days: 30

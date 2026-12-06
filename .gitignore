@@ -11,3 +11,6 @@ obs-installer.exe
 selfcheck-*.json
 install.log
 dump.rdb
+
+# Phase A test files (your photo/clips stay on your computer)
+phase_a_input/

@@ -47,6 +47,22 @@ def encode_jpeg(rgb: np.ndarray, size: int, quality: int) -> bytes:
     return buf.tobytes()
 
 
+LATENCY_PAGE = """<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MirrorCall delay test</title><style>body{font:18px system-ui;margin:2em;max-width:36em}b{font-size:1.6em}</style>
+</head><body><h2>MirrorCall Cloud delay test</h2><p id="s">Measuring... (about 10 seconds)</p><div id="r"></div>
+<script>
+(async()=>{const t=[];for(let i=0;i<40;i++){const a=performance.now();
+try{await fetch('health?x='+Math.random(),{cache:'no-store'});t.push(performance.now()-a);}catch(e){}
+await new Promise(r=>setTimeout(r,200));}
+if(!t.length){document.getElementById('s').textContent='Could not reach the server.';return;}
+t.sort((a,b)=>a-b);const q=p=>Math.round(t[Math.min(t.length-1,Math.floor(p*t.length))]);
+const med=q(0.5),p90=q(0.9);document.getElementById('s').textContent='Done ('+t.length+' tries).';
+document.getElementById('r').innerHTML='Typical delay: <b>'+med+' ms</b><br>Slow moments (90%): <b>'+p90+' ms</b><br><br>'+
+(med<120?'Good for live calls.':med<200?'OK for calls (small lip delay, MirrorCall corrects it).':'Too slow for smooth calls from here.')+
+'<br><br>Please send a screenshot of this page.';})();
+</script></body></html>"""
+
+
 class Usage:
     """Hours used per customer, saved to disk (survives restarts)."""
 
@@ -100,6 +116,10 @@ class CloudFace:
                                   "gpu": getattr(r, "gpu", "?"), "sessions": self.sessions,
                                   "max_sessions": self.max_sessions})
 
+    async def latency(self, request):
+        """A page anyone can open in a browser (laptop or phone) to measure the delay to this server."""
+        return web.Response(text=LATENCY_PAGE, content_type="text/html")
+
     async def check(self, request):
         data = self._auth(request)
         if not data:
@@ -131,6 +151,7 @@ class CloudFace:
         self.last_active = time.time()
         renderer = self._shared or self.renderer_factory()
         self._shared = self._shared or renderer
+        mine = renderer.session() if hasattr(renderer, "session") else renderer   # this customer's own state
         out_size, quality = 384, 80
         latest = {"frame": None}
         wake = asyncio.Event()
@@ -152,7 +173,7 @@ class CloudFace:
                     drv = decode_jpeg(jpg, P.DRIVER_SIZE)
                     async with self._gpu_lock:
                         r, reset["flag"] = reset["flag"], False
-                        out = await asyncio.get_running_loop().run_in_executor(None, renderer.render, drv, r)
+                        out = await asyncio.get_running_loop().run_in_executor(None, mine.render, drv, r)
                     await ws.send_bytes(P.pack(b"F", fid, encode_jpeg(out, out_size, quality)))
                 except Exception as e:
                     log.warning("frame failed: %s", e)
@@ -180,6 +201,8 @@ class CloudFace:
                     if m.get("type") == "hello":
                         out_size = int(np.clip(int(m.get("out_size", 384)), 128, 512))
                         quality = int(np.clip(int(m.get("quality", 80)), 50, 95))
+                        if "smooth" in m and hasattr(renderer, "session"):
+                            mine = renderer.session(smooth=bool(m["smooth"]))
                         await ws.send_json({"type": "ready", "gpu": renderer.gpu, "renderer": renderer.name,
                                             "left_h": round(data["h"] - self.usage.used_h(customer), 2)})
                     elif m.get("type") == "reset":
@@ -190,7 +213,7 @@ class CloudFace:
                         try:
                             src = decode_jpeg(msg.data[1:], P.SOURCE_SIZE)
                             async with self._gpu_lock:
-                                await asyncio.get_running_loop().run_in_executor(None, renderer.prepare, src)
+                                await asyncio.get_running_loop().run_in_executor(None, mine.prepare, src)
                             reset["flag"] = True
                             source_ready = True
                             await ws.send_json({"type": "source_ok"})
@@ -226,6 +249,7 @@ class CloudFace:
 def build_app(cf: CloudFace) -> web.Application:
     app = web.Application(client_max_size=MAX_MSG)
     app["cf"] = cf
+    app.router.add_get("/latency", cf.latency)
     app.router.add_get("/health", cf.health)
     app.router.add_get("/v1/check", cf.check)
     app.router.add_get("/v1/session", cf.session)
@@ -245,7 +269,9 @@ def main():
     cf = CloudFace(secret, renderer, max_sessions=int(os.environ.get("MAX_SESSIONS", "2")),
                    idle_stop_min=float(os.environ.get("IDLE_STOP_MIN", "0")))
     log.info("Cloud Face ready on %s (%s)", renderer.gpu, renderer.name)
-    web.run_app(build_app(cf), host="0.0.0.0", port=int(os.environ.get("PORT", "8000")), print=None)
+    # HOST=127.0.0.1 for MirrorCall Pro (private, this computer only); 0.0.0.0 on a cloud server
+    web.run_app(build_app(cf), host=os.environ.get("HOST", "0.0.0.0"), port=int(os.environ.get("PORT", "8000")),
+                print=None)
 
 
 if __name__ == "__main__":

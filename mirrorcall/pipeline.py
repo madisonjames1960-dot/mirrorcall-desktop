@@ -30,6 +30,31 @@ log = logging.getLogger(__name__)
 QUALITY_ORDER = ["low", "medium", "high"]
 
 
+CALIB_TRIES = 3          # after this many failed checks the calibration is accepted anyway (never stuck)
+
+
+def calibration_problem(frames) -> Optional[str]:
+    """Check the frames taken as your relaxed face. Returns a plain-language reason, or None if good.
+
+    Everything the twin does is measured against this face, so a smile, open mouth or moving head
+    during calibration would make every later frame wrong by that amount.
+    """
+    arr = np.asarray(frames, np.float32)
+    face = float(np.linalg.norm(arr[:, 10, :2] - arr[:, 152, :2], axis=1).mean()) + 1e-6
+    rigid = arr[:, tracking.RIGID_POINTS, :2]
+    wobble = float(np.linalg.norm(rigid - rigid.mean(0), axis=2).max()) / face
+    if wobble > 0.04:
+        return "Hold your head still for a moment."
+    m = [tracking.metrics(f) for f in arr]
+    if np.mean([x.mouth_open for x in m]) > 0.25:
+        return "Close your mouth and relax your face."
+    if np.mean([x.eye_open for x in m]) < 0.15:
+        return "Open your eyes and look at the camera."
+    if abs(np.mean([x.yaw for x in m])) > 0.35:
+        return "Look straight at the camera."
+    return None
+
+
 def open_camera(index: int) -> Optional[cv2.VideoCapture]:
     backends = [cv2.CAP_DSHOW, cv2.CAP_MSMF] if sys.platform == "win32" else [cv2.CAP_ANY]
     for b in backends:
@@ -87,6 +112,7 @@ class Stats:
     error: Optional[str] = None
     engine: str = "lite"
     notice: Optional[str] = None   # e.g. "Pro stopped - switched to Standard"
+    body: str = ""                 # full body: "sitting", "hand up"... ("" = face only)
 
 
 class FrameSource:
@@ -96,9 +122,10 @@ class FrameSource:
 class Pipeline:
     def __init__(self, config: PipelineConfig, reference_rgb: np.ndarray, reference_landmarks: np.ndarray,
                  engine_name: str = "lite", source_factory: Optional[Callable[[], object]] = None,
-                 side_views: Optional[list] = None):
+                 side_views: Optional[list] = None, body_clips: Optional[dict] = None):
         self.cfg = config
         self._side_views = list(side_views or [])   # [(rgb, landmarks), ...] extra photos
+        self._body_clips = body_clips if body_clips and "idle" in body_clips else None   # full body mode
         self._light_base: Optional[float] = None
         self.light_gain = 1.0
         self._ref = reference_rgb
@@ -118,10 +145,15 @@ class Pipeline:
         self._latest_lm: Optional[np.ndarray] = None
         self._calib_request = True
         self._calib_frames = []
+        self._calib_tries = 0
+        self._calib_hint: Optional[str] = None
         self._filter = OneEuroFilter(*smoothing_to_params(config.smoothing))
         self.quality = "medium" if config.quality == "auto" else config.quality
         self._engine = None
         self.on_metrics: Optional[Callable[[Optional[tracking.FaceMetrics]], None]] = None
+        # called with seconds to hold the voice back (Cloud Face lip-sync); set by the app
+        self.set_audio_hold: Optional[Callable[[float], None]] = None
+        self._audio_hold_sent = 0.0
 
     # ----- control -----
     def start(self) -> None:
@@ -146,6 +178,7 @@ class Pipeline:
         with self._lock:
             self._calib_request = True
             self._calib_frames = []
+            self._calib_tries = 0
 
     def update_params(self, params: EngineParams, smoothing: Optional[float] = None) -> None:
         with self._lock:
@@ -162,9 +195,16 @@ class Pipeline:
             return self._latest_out, self._latest_cam, self._latest_lm
 
     # ----- internals -----
+    def _wrap(self, eng):
+        """Full body mode: put the live face onto the recorded body videos."""
+        if self._body_clips is None:
+            return eng
+        from .engines.full_body import FullBodyEngine
+        return FullBodyEngine(eng, self._body_clips)
+
     def _make_engine(self, quality: str):
         try:
-            eng = create_engine(self._engine_name, quality)
+            eng = self._wrap(create_engine(self._engine_name, quality))
             eng.load_reference(self._ref, self._ref_lm)
         except Exception as e:
             if self._engine_name == "lite":
@@ -173,7 +213,7 @@ class Pipeline:
             log.warning("Engine %s could not start: %s", self._engine_name, e)
             self.stats.notice = f"The {self._engine_name} engine could not start, so Standard is used. ({e})"
             self._engine_name = "lite"
-            eng = create_engine("lite", quality)
+            eng = self._wrap(create_engine("lite", quality))
             eng.load_reference(self._ref, self._ref_lm)
         self.stats.engine = self._engine_name
         if isinstance(eng, LiteWarpEngine):
@@ -184,6 +224,9 @@ class Pipeline:
                     log.warning("Side photo skipped: %s", e)
             if isinstance(self._engine, LiteWarpEngine):
                 eng.copy_calibration_from(self._engine)
+        inner_new, inner_old = getattr(eng, "inner", None), getattr(self._engine, "inner", None)
+        if isinstance(inner_new, LiteWarpEngine) and isinstance(inner_old, LiteWarpEngine):
+            inner_new.copy_calibration_from(inner_old)          # full body: keep calibration on quality change
         return eng
 
     @staticmethod
@@ -299,6 +342,13 @@ class Pipeline:
                     if self._calib_request:
                         self._calib_frames.append(lm)
                         if len(self._calib_frames) >= 10:
+                            problem = calibration_problem(self._calib_frames)
+                            self._calib_tries += 1
+                            if problem and self._calib_tries < CALIB_TRIES:
+                                self._calib_hint = problem          # shown in the status; try again
+                                self._calib_frames = []
+                        if len(self._calib_frames) >= 10:
+                            self._calib_hint = None
                             self._engine.set_neutral(np.mean(self._calib_frames, axis=0))
                             self._light_base = self._face_brightness(rgb, lm)
                             self.light_gain = 1.0
@@ -319,10 +369,19 @@ class Pipeline:
             except Exception as e:
                 twin = self._fallback_render(e, lm, params)
             twin = self._match_light(twin, rgb, lm)
+            self.stats.body = getattr(self._engine, "body_state", "") if self._body_clips else ""
             t2 = time.perf_counter()
             out = self._compositor.compose(twin, label=True,   # disclosure tag always on
                                            tag=getattr(self.cfg, "disclosure_text", "Digital twin"))
             self.sync.observe_video(capture_ts)
+            self.sync.observe_engine_lag(getattr(self._engine, "video_lag_s", 0.0) or 0.0)
+            hold = self.sync.audio_hold_s if self.cfg.av_sync else 0.0
+            if self.set_audio_hold and abs(hold - self._audio_hold_sent) > 0.03:   # only real changes: no clicks
+                try:
+                    self.set_audio_hold(hold)
+                    self._audio_hold_sent = hold
+                except Exception as e:
+                    log.warning("audio hold failed: %s", e)
             self.sync.extra_s = self.cfg.extra_video_delay_ms / 1000.0
             if self.cfg.av_sync:
                 self._buffer.push(capture_ts, out)
@@ -345,7 +404,8 @@ class Pipeline:
             if no_face_since and capture_ts - no_face_since > 1.0:
                 self.stats.status = "Running - face not found (look at the camera)"
             elif not self.stats.calibrated:
-                self.stats.status = "Running - calibrating (relax your face, look straight)"
+                self.stats.status = ("Running - calibrating: " + self._calib_hint if self._calib_hint
+                                     else "Running - calibrating (relax your face, look straight)")
             else:
                 self.stats.status = "Running"
             n_fps += 1

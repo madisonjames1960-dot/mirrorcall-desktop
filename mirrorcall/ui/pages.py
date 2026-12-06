@@ -6,11 +6,12 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from typing import Optional
 
 import cv2
 import numpy as np
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QGridLayout, QGroupBox, QHBoxLayout,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QGridLayout, QGroupBox, QHBoxLayout, QInputDialog,
                                QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPushButton,
                                QScrollArea, QSlider, QSpinBox, QTextBrowser, QVBoxLayout, QWidget)
 
@@ -18,7 +19,7 @@ from .. import APP_NAME, __version__, hardware
 from ..audio import find_virtual_cable, list_devices
 from ..engines import ENGINES
 from ..paths import data_dir
-from ..pipeline import list_cameras
+from ..pipeline import list_cameras, open_camera
 from ..profiles import CONSENT_TEXT, MAX_SIDE_PHOTOS, ConsentRecord, check_photo, check_side_photo
 from .. import calls
 from .startcall import StartCall
@@ -216,6 +217,39 @@ class StudioPage(QWidget):
                            "as the front photo work best.", "muted"))
         lay.addWidget(g4)
 
+        # full body (optional)
+        g6 = QGroupBox("Full body (optional) - your body moves too")
+        l6 = QVBoxLayout(g6)
+        l6.addWidget(label("Record short videos of yourself with this computer's camera. In calls, your "
+                           "recorded body plays (breathing, small moves), your LIVE face is put on top, and when "
+                           "you raise your hand or wave, your raise-hand or wave video plays. Select a twin above "
+                           "first. Then switch on <b>Full body</b> in Live Session.", "muted"))
+        self.body_status = label("", "muted")
+        l6.addWidget(self.body_status)
+        brow = QHBoxLayout()
+        self.body_btns = {}
+        for kind, text in (("idle", "1. Record sitting video"), ("hand", "2. Record raise-hand video"),
+                           ("wave", "3. Record wave video")):
+            b = QPushButton(text)
+            b.clicked.connect(lambda _=False, k=kind: self.record_body(k))
+            brow.addWidget(b)
+            self.body_btns[kind] = b
+        brow.addStretch()
+        l6.addLayout(brow)
+        brow2 = QHBoxLayout()
+        imp = QPushButton("Use a video file instead...")
+        imp.clicked.connect(self.import_body_video)
+        clr = QPushButton("Remove body videos")
+        clr.clicked.connect(self.clear_body_videos)
+        brow2.addWidget(imp)
+        brow2.addWidget(clr)
+        brow2.addStretch()
+        l6.addLayout(brow2)
+        lay.addWidget(g6)
+        self.list.currentItemChanged.connect(lambda *a: self.refresh_body_status())
+        self.camera_factory = lambda: open_camera(self.st.settings.camera_index)   # replaceable in tests
+        self._body_dialog = None
+
         # tuning
         g5 = QGroupBox("Animation")
         l5 = QGridLayout(g5)
@@ -242,6 +276,7 @@ class StudioPage(QWidget):
         self.timer.timeout.connect(self.tick)
         self.timer.start(50)
         self.refresh_list()
+        self.refresh_body_status()
         self.update_create_enabled()
         self.name_edit.textChanged.connect(self.update_create_enabled)
         self.consent_box.toggled.connect(self.update_create_enabled)
@@ -333,10 +368,94 @@ class StudioPage(QWidget):
         active = self.st.settings.active_profile
         for p in self.st.profiles.list():
             extra = f"   + {p.side_photos} side photo{'s' if p.side_photos != 1 else ''}" if p.side_photos else ""
+            if p.body_clips:
+                extra += "   + full body"
             it = QListWidgetItem(("● " if p.id == active else "   ") + p.name + "   "
                                  + time.strftime("%Y-%m-%d", time.localtime(p.created_at)) + extra)
             it.setData(Qt.ItemDataRole.UserRole, p.id)
             self.list.addItem(it)
+
+    # ----- full body -----
+    def _body_twin(self) -> Optional[str]:
+        pid = self._selected() or self.st.settings.active_profile
+        if not pid:
+            QMessageBox.information(self, APP_NAME, "Create a twin first (steps 1-3), or select one in 'Your twins'.")
+            return None
+        if self.st.session_running:
+            QMessageBox.information(self, APP_NAME, "Stop the live session first (it uses the camera).")
+            return None
+        return pid
+
+    def refresh_body_status(self):
+        pid = self._selected() or self.st.settings.active_profile
+        have = ()
+        for p in self.st.profiles.list():
+            if p.id == pid:
+                have = p.body_clips
+        names = {"idle": "sitting", "hand": "raise hand", "wave": "wave"}
+        if not pid:
+            txt = "No twin selected."
+        elif not have:
+            txt = "No body videos yet. Start with <b>1. Record sitting video</b> (needed)."
+        else:
+            txt = "Recorded: " + ", ".join(names[k] for k in ("idle", "hand", "wave") if k in have) + "."
+            if "idle" not in have:
+                txt += " <span style='color:#FFC66D'>The sitting video is still needed.</span>"
+            else:
+                txt += " Switch on <b>Full body</b> in Live Session."
+        self.body_status.setText(txt)
+
+    def record_body(self, kind: str):
+        pid = self._body_twin()
+        if not pid:
+            return
+        if self.camcheck:
+            self.camcheck.stop()
+            self.camcheck = None
+        from .bodyrecord import BodyRecordDialog
+
+        def saved(clip):
+            self.st.profiles.save_body_clip(pid, clip)
+        self._body_dialog = BodyRecordDialog(kind, self.camera_factory, saved, self)
+        self._body_dialog.finished.connect(lambda *_: (self.refresh_list(), self.refresh_body_status()))
+        self._body_dialog.open()
+
+    def import_body_video(self):
+        pid = self._body_twin()
+        if not pid:
+            return
+        from ..body import clips as C
+        path, _ = QFileDialog.getOpenFileName(self, "Choose a video of yourself", str(Path.home()),
+                                              "Videos (*.mp4 *.mov *.avi *.mkv *.webm)")
+        if not path:
+            return
+        kinds = ["idle", "hand", "wave"]
+        kind, ok = QInputDialog.getItem(self, APP_NAME, "What does this video show?",
+                                        ["Sitting (needed)", "Raising a hand", "Waving"], 0, False)
+        if not ok:
+            return
+        kind = kinds[["Sitting (needed)", "Raising a hand", "Waving"].index(kind)]
+        try:
+            frames, fps = C.read_video(path)
+            clip = C.prepare(kind, frames, fps)
+            self.st.profiles.save_body_clip(pid, clip)
+            QMessageBox.information(self, APP_NAME, f"Saved ({clip.seconds:.0f} s).")
+        except C.ClipProblem as e:
+            QMessageBox.warning(self, APP_NAME, str(e))
+        self.refresh_list()
+        self.refresh_body_status()
+
+    def clear_body_videos(self):
+        pid = self._selected() or self.st.settings.active_profile
+        if not pid:
+            return
+        if self.st.session_running:
+            QMessageBox.information(self, APP_NAME, "Stop the live session first.")
+            return
+        n = self.st.profiles.clear_body_clips(pid)
+        QMessageBox.information(self, APP_NAME, f"Removed {n} body video(s)." if n else "This twin has no body videos.")
+        self.refresh_list()
+        self.refresh_body_status()
 
     def _selected(self):
         it = self.list.currentItem()
@@ -507,6 +626,9 @@ class LivePage(QWidget):
         self.chk_sync.setChecked(s.av_sync)
         self.chk_light = QCheckBox("Match my room light")
         self.chk_light.setChecked(s.match_room_light)
+        self.chk_body = QCheckBox("Full body (uses your body videos)")
+        self.chk_body.setChecked(getattr(s, "full_body", False))
+        self.chk_body.setToolTip("Record body videos first in Twin Studio -> Full body.")
         rows = [("Camera", self.cam_combo), ("Microphone", self.mic_combo),
                 ("Send my voice to", self.out_combo), ("Output size", self.res_combo),
                 ("Frame rate", self.fps_spin), ("Quality", self.quality_combo)]
@@ -514,7 +636,8 @@ class LivePage(QWidget):
             gl.addWidget(label(n), i, 0)
             gl.addWidget(w, i, 1)
         gl.addWidget(refresh, 0, 2)
-        for i, c in enumerate([self.chk_face, self.chk_voice, self.chk_vcam, self.chk_sync, self.chk_light]):
+        for i, c in enumerate([self.chk_face, self.chk_voice, self.chk_vcam, self.chk_sync, self.chk_light,
+                               self.chk_body]):
             gl.addWidget(c, i + 1, 2)
         lay.addWidget(g)
         lay.addWidget(label("Camera, devices, size, frame rate and quality apply when you start a session. "
@@ -526,7 +649,7 @@ class LivePage(QWidget):
         for w in (self.cam_combo, self.mic_combo, self.out_combo, self.res_combo, self.quality_combo):
             w.currentIndexChanged.connect(self.save_options)
         self.fps_spin.valueChanged.connect(self.save_options)
-        for c in (self.chk_face, self.chk_voice, self.chk_vcam, self.chk_sync, self.chk_light):
+        for c in (self.chk_face, self.chk_voice, self.chk_vcam, self.chk_sync, self.chk_light, self.chk_body):
             c.toggled.connect(self.save_options)
         self._loading = False
         self.refresh_devices()
@@ -572,6 +695,7 @@ class LivePage(QWidget):
         s.virtual_camera = self.chk_vcam.isChecked()
         s.av_sync = self.chk_sync.isChecked()
         s.match_room_light = self.chk_light.isChecked()
+        s.full_body = self.chk_body.isChecked()
         s.save()
         if self.st.pipeline:
             self.st.pipeline.cfg.match_light = s.match_room_light
@@ -594,6 +718,9 @@ class LivePage(QWidget):
             if msg:
                 QMessageBox.warning(self, APP_NAME, f"Video started, but audio did not: {msg}\n"
                                     "The call app can still use your microphone directly.")
+            if getattr(self.st.settings, "full_body", False) and not self.st.pipeline._body_clips:
+                QMessageBox.information(self, APP_NAME, "Full body is on, but this twin has no sitting video yet, "
+                                        "so only the face moves. Record one in Twin Studio -> Full body.")
             self.start_btn.setText("Stop session")
         self.on_change()
 
@@ -612,9 +739,12 @@ class LivePage(QWidget):
     @staticmethod
     def _cloud_status(p) -> str:
         eng = getattr(p, "_engine", None)
-        st = getattr(eng, "stats", None) if getattr(eng, "name", "") == "cloud_face" else None
+        name = getattr(eng, "name", "")
+        st = getattr(eng, "stats", None) if name in ("cloud_face", "liveportrait") else None
         if not st:
             return ""
+        if name == "liveportrait":
+            return f"<br>Pro: {st.get('delay_ms', 0)} ms per face on {st.get('gpu', 'GPU')}"
         left = st.get("left_h")
         hours = f" | {left:.1f} hours left" if isinstance(left, (int, float)) else ""
         return f"<br>Cloud: {st.get('delay_ms', 0)} ms delay{hours}"
@@ -640,6 +770,7 @@ class LivePage(QWidget):
             + f"<br>Engine: {ENGINES[s.engine].title if s.engine in ENGINES else s.engine}"
             + self._cloud_status(p)
             + self._side_status(p)
+            + (f"<br>Body: {s.body}" if s.body else "")
             + (f"<br><span style='color:#FFC66D'>{s.notice}</span>" if s.notice else "")
             + (f"<br><span style='color:#FF7B7B'>{s.error}</span>" if s.error else ""))
         if s.status == "Error" and not p.running:
@@ -657,7 +788,10 @@ class SettingsPage(QWidget):
         g1 = QGroupBox("Privacy and your data")
         l1 = QVBoxLayout(g1)
         l1.addWidget(label("Photos and twin data are encrypted on this computer and locked to your Windows "
-                           "account. Nothing is uploaded. Nothing is used to train AI.", "muted"))
+                           "account. Nothing is used to train AI. Nothing is uploaded, except while Cloud Face is "
+                           "in use: then your face picture and camera frames go to the Cloud Face server for that "
+                           "call only and are not stored there. Standard and Pro never send your face anywhere.",
+                           "muted"))
         row = QHBoxLayout()
         exp = QPushButton("Export active twin...")
         exp.clicked.connect(self.export)

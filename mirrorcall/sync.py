@@ -46,6 +46,13 @@ class SyncClock:
         self.video_latency_s = 0.0   # capture -> twin frame ready
         self.audio_latency_s = 0.0   # mic -> processed audio out
         self.extra_s = 0.0           # manual adjustment from settings
+        self.engine_lag_s = 0.0      # extra age of the twin frame made elsewhere (Cloud Face round trip)
+
+    MAX_AUDIO_HOLD_S = 0.5
+
+    def observe_engine_lag(self, seconds: float) -> None:
+        s = max(0.0, float(seconds))
+        self.engine_lag_s = s if self.engine_lag_s == 0.0 else self.engine_lag_s + self.alpha * (s - self.engine_lag_s)
 
     def observe_video(self, capture_ts: float, done_ts: Optional[float] = None) -> None:
         done_ts = time.perf_counter() if done_ts is None else done_ts
@@ -58,7 +65,13 @@ class SyncClock:
     @property
     def pop_delay_s(self) -> float:
         """Show the frame captured this long ago, so it matches the audio playing now."""
-        return max(0.0, self.audio_latency_s + self.extra_s)
+        return max(0.0, self.audio_latency_s + self.extra_s - self.engine_lag_s)
+
+    @property
+    def audio_hold_s(self) -> float:
+        """How long to hold the voice back, when the twin's face arrives later than the sound
+        (Cloud Face). Zero for engines that run on this computer."""
+        return min(self.MAX_AUDIO_HOLD_S, max(0.0, self.engine_lag_s - self.audio_latency_s - self.extra_s))
 
     @property
     def video_hold_s(self) -> float:
@@ -67,4 +80,5 @@ class SyncClock:
 
     @property
     def end_to_end_ms(self) -> float:
-        return 1000.0 * max(self.pop_delay_s, self.video_latency_s)
+        return 1000.0 * max(self.audio_latency_s + self.extra_s + self.audio_hold_s,
+                             self.video_latency_s + self.engine_lag_s)
