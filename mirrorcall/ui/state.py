@@ -134,7 +134,14 @@ class AppState:
             sides = self.profiles.load_side_photos(prof[0])
         except Exception:
             sides = []
-        self.pipeline = Pipeline(cfg, prof[1], prof[2], engine_name=self.chosen_engine(), side_views=sides)
+        body = None
+        if getattr(s, "full_body", False):
+            try:
+                body = self.profiles.load_body_clips(prof[0]) or None
+            except Exception as e:                       # never stop a session over the body videos
+                log.warning("Body videos not loaded: %s", e)
+        self.pipeline = Pipeline(cfg, prof[1], prof[2], engine_name=self.chosen_engine(), side_views=sides,
+                                 body_clips=body)
         self.audio = AudioRouter(s.mic_device, s.audio_out_device, processing=s.voice_processing,
                                  gate_db=s.noise_gate_db)
         audio_msg = None

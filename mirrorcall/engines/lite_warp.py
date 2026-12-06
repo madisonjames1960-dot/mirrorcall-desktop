@@ -32,7 +32,7 @@ MAX_ROLL = 0.45                        # biggest sideways tilt (radians)
 MOUTH_ON, MOUTH_OFF = 0.035, 0.02
 LID_ON, LID_OFF = 0.35, 0.28
 # photo already shows teeth: the face mesh moves those real teeth, which looks right for smiles and
-# talking. Only a really wide-open mouth gets a little darkness at the bottom (no painted band).
+# talking. Only a really wide-open mouth gets a dark mouth with the real teeth at natural size.
 TEETH_PHOTO_WIDE = 0.15
 
 _POS = {lm: i for i, lm in enumerate(T.MESH_POINTS)}
@@ -496,10 +496,18 @@ class LiteWarpEngine(TwinEngine):
         if self._ref_mouth is not None:
             extra = opening - TEETH_PHOTO_WIDE
             if extra <= 0:
-                return
-            # wide open: soft shade towards the bottom only, over the real (mesh-moved) teeth
-            mask = mask * np.linspace(0.0, 1.0, roi.shape[0], dtype=np.float32)[:, None] ** 1.5
-            strength = float(np.clip(extra / 0.15, 0.0, 0.6))
+                return          # smiles/talking: the photo's own teeth, moved by the face mesh, look right
+            # wide open: dark mouth behind, real teeth at their natural size hanging from the upper lip
+            src_img, src_mask, src_up = self._ref_mouth
+            m_aff, _, _ = similarity(src_up, pts[_UPPER_INNER])
+            m_aff[:, 2] -= (x0, y0)
+            size = (x1 - x0, y1 - y0)
+            teeth = cv2.warpAffine(src_img, m_aff, size, flags=cv2.INTER_LINEAR,
+                                   borderMode=cv2.BORDER_REPLICATE).astype(np.float32)
+            tmask = cv2.warpAffine(src_mask, m_aff, size, flags=cv2.INTER_LINEAR).astype(np.float32) / 255
+            tmask = cv2.GaussianBlur(tmask, (3, 3), 0)[..., None]
+            cavity = cavity * (1 - tmask) + teeth * tmask
+            strength = float(np.clip(extra / 0.08, 0.0, 1.0))
         else:
             cavity = self._synthetic_teeth(cavity, pts, opening, x0, y0)
             strength = float(np.clip((opening - MOUTH_OFF) / 0.06, 0.0, 1.0))

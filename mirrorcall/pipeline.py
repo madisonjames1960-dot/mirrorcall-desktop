@@ -112,6 +112,7 @@ class Stats:
     error: Optional[str] = None
     engine: str = "lite"
     notice: Optional[str] = None   # e.g. "Pro stopped - switched to Standard"
+    body: str = ""                 # full body: "sitting", "hand up"... ("" = face only)
 
 
 class FrameSource:
@@ -121,9 +122,10 @@ class FrameSource:
 class Pipeline:
     def __init__(self, config: PipelineConfig, reference_rgb: np.ndarray, reference_landmarks: np.ndarray,
                  engine_name: str = "lite", source_factory: Optional[Callable[[], object]] = None,
-                 side_views: Optional[list] = None):
+                 side_views: Optional[list] = None, body_clips: Optional[dict] = None):
         self.cfg = config
         self._side_views = list(side_views or [])   # [(rgb, landmarks), ...] extra photos
+        self._body_clips = body_clips if body_clips and "idle" in body_clips else None   # full body mode
         self._light_base: Optional[float] = None
         self.light_gain = 1.0
         self._ref = reference_rgb
@@ -193,9 +195,16 @@ class Pipeline:
             return self._latest_out, self._latest_cam, self._latest_lm
 
     # ----- internals -----
+    def _wrap(self, eng):
+        """Full body mode: put the live face onto the recorded body videos."""
+        if self._body_clips is None:
+            return eng
+        from .engines.full_body import FullBodyEngine
+        return FullBodyEngine(eng, self._body_clips)
+
     def _make_engine(self, quality: str):
         try:
-            eng = create_engine(self._engine_name, quality)
+            eng = self._wrap(create_engine(self._engine_name, quality))
             eng.load_reference(self._ref, self._ref_lm)
         except Exception as e:
             if self._engine_name == "lite":
@@ -204,7 +213,7 @@ class Pipeline:
             log.warning("Engine %s could not start: %s", self._engine_name, e)
             self.stats.notice = f"The {self._engine_name} engine could not start, so Standard is used. ({e})"
             self._engine_name = "lite"
-            eng = create_engine("lite", quality)
+            eng = self._wrap(create_engine("lite", quality))
             eng.load_reference(self._ref, self._ref_lm)
         self.stats.engine = self._engine_name
         if isinstance(eng, LiteWarpEngine):
@@ -215,6 +224,9 @@ class Pipeline:
                     log.warning("Side photo skipped: %s", e)
             if isinstance(self._engine, LiteWarpEngine):
                 eng.copy_calibration_from(self._engine)
+        inner_new, inner_old = getattr(eng, "inner", None), getattr(self._engine, "inner", None)
+        if isinstance(inner_new, LiteWarpEngine) and isinstance(inner_old, LiteWarpEngine):
+            inner_new.copy_calibration_from(inner_old)          # full body: keep calibration on quality change
         return eng
 
     @staticmethod
@@ -357,6 +369,7 @@ class Pipeline:
             except Exception as e:
                 twin = self._fallback_render(e, lm, params)
             twin = self._match_light(twin, rgb, lm)
+            self.stats.body = getattr(self._engine, "body_state", "") if self._body_clips else ""
             t2 = time.perf_counter()
             out = self._compositor.compose(twin, label=True,   # disclosure tag always on
                                            tag=getattr(self.cfg, "disclosure_text", "Digital twin"))

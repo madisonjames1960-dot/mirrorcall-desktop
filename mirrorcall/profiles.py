@@ -107,6 +107,7 @@ class ProfileInfo:
     name: str
     created_at: float
     side_photos: int = 0
+    body_clips: tuple = ()          # e.g. ("idle", "hand") - recorded full body videos
 
 
 class ProfileManager:
@@ -143,7 +144,9 @@ class ProfileManager:
             if f.exists():
                 try:
                     m = json.loads(self.store.read(f))
-                    out.append(ProfileInfo(m["id"], m["name"], m["created_at"], len(self._side_files(d))))
+                    out.append(ProfileInfo(m["id"], m["name"], m["created_at"], len(self._side_files(d)),
+                                           tuple(sorted(f.name.split("_")[1].split(".")[0]
+                                                        for f in d.glob("body_*.npz.enc")))))
                 except Exception:
                     continue
         return sorted(out, key=lambda p: p.created_at)
@@ -155,6 +158,36 @@ class ProfileManager:
         lm = np.load(io.BytesIO(self.store.read(d / "landmarks.npy.enc")))
         meta = json.loads(self.store.read(d / "profile.json.enc"))
         return rgb, lm, meta
+
+    # ----- optional full body videos (encrypted like the photo) -----
+    def save_body_clip(self, pid: str, clip) -> None:
+        from .body.clips import KINDS
+        if clip.kind not in KINDS:
+            raise ValueError("unknown body video type")
+        d = self._dir(pid)
+        if not d.exists():
+            raise FileNotFoundError("Twin not found")
+        self.store.write(d / f"body_{clip.kind}.npz.enc", clip.to_bytes())
+
+    def load_body_clips(self, pid: str) -> dict:
+        from .body.clips import BodyClip
+        d = self._dir(pid)
+        out = {}
+        for f in sorted(d.glob("body_*.npz.enc")):
+            try:
+                c = BodyClip.from_bytes(self.store.read(f))
+                out[c.kind] = c
+            except Exception:
+                continue                      # a damaged video is skipped, never crashes a session
+        return out
+
+    def clear_body_clips(self, pid: str, kind: Optional[str] = None) -> int:
+        d = self._dir(pid)
+        n = 0
+        for f in list(d.glob(f"body_{kind or '*'}.npz.enc")):
+            secure_delete(f)
+            n += 1
+        return n
 
     # ----- optional side photos -----
     @staticmethod
