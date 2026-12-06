@@ -19,17 +19,18 @@ $ProgressPreference = "SilentlyContinue"          # makes Invoke-WebRequest much
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
 $PyVersion = "3.11.9"
-$PyZipSha256 = "PIN_IN_CI"     # pinned after the first verified download (see build log)
+$PyZipSha256 = "009D6BF7E3B2DDCA3D784FA09F90FE54336D5B60F0E0F305C37F400BF83CFD3B"
 $LpCommit = "9b294b3d0536135442ea73cb01e6cb3ca7029dd3"     # the LivePortrait version MirrorCall is tested with
 $Torch = "torch==2.5.1"
 $HfBase = "https://huggingface.co/KwaiVGI/LivePortrait/resolve/main/liveportrait"
-# model files (MIT licence) and their SHA-256, so a damaged or changed file is never used
+# model files (MIT licence) and their SHA-256, so a damaged or changed file is never used.
+# (They are loaded with Python's pickle, so this check also stops a tampered file from running code.)
 $Weights = [ordered]@{
-    "base_models/appearance_feature_extractor.pth"        = "PIN_IN_CI";
-    "base_models/motion_extractor.pth"                     = "PIN_IN_CI";
-    "base_models/spade_generator.pth"                      = "PIN_IN_CI";
-    "base_models/warping_module.pth"                       = "PIN_IN_CI";
-    "retargeting_models/stitching_retargeting_module.pth"  = "PIN_IN_CI";
+    "base_models/appearance_feature_extractor.pth"        = "5279BB8654293DBDF327030B397F107237DD9212FB11DD75B83DFB635211CEB5";
+    "base_models/motion_extractor.pth"                     = "251E6A94AD667A1D0C69526D292677165110EF7F0CF0F6D199F0E414E8AA0CA5";
+    "base_models/spade_generator.pth"                      = "4780AFC7909A9F84E24C01D73B31A555EF651521A1FE3B2429BD04534D992AEE";
+    "base_models/warping_module.pth"                       = "2F61A6F265FE344F14132364859A78BDBBC2068577170693DA57FB96D636E282";
+    "retargeting_models/stitching_retargeting_module.pth"  = "3652D5A3F95099141A56986AADDEC92FADF0A73C87A20FAC9A2C07C32B28B611";
 }
 
 $Log = Join-Path $env:TEMP "MirrorCall-ProPack-install.log"
@@ -54,7 +55,7 @@ function Download($url, $file, $sha) {
     }
     $got = (Get-FileHash -Algorithm SHA256 $file).Hash
     Say ("   sha256 {0}  {1}" -f $got, (Split-Path -Leaf $file))
-    if ($sha -and $sha -ne "PIN_IN_CI" -and $got -ne $sha) { Fail "A downloaded file did not match its checksum ($url)." }
+    if ($sha -and $got -ne $sha) { Fail "A downloaded file did not match its checksum ($url)." }
 }
 
 Set-Content -Path $Log -Value "MirrorCall Pro Pack install $(Get-Date)"

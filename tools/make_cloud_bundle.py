@@ -33,6 +33,12 @@ LP="$BASE/LivePortrait"
 LP_COMMIT=9b294b3d0536135442ea73cb01e6cb3ca7029dd3
 HF=https://huggingface.co/KwaiVGI/LivePortrait/resolve/main/liveportrait
 WEIGHTS="base_models/appearance_feature_extractor.pth base_models/motion_extractor.pth base_models/spade_generator.pth base_models/warping_module.pth retargeting_models/stitching_retargeting_module.pth"
+# SHA-256 of the model files MirrorCall was tested with (they load via pickle: never run a changed file)
+SUMS="5279bb8654293dbdf327030b397f107237dd9212fb11dd75b83dfb635211ceb5  base_models/appearance_feature_extractor.pth
+251e6a94ad667a1d0c69526d292677165110ef7f0cf0f6d199f0e414e8aa0ca5  base_models/motion_extractor.pth
+4780afc7909a9f84e24c01d73b31a555ef651521a1fe3b2429bd04534d992aee  base_models/spade_generator.pth
+2f61a6f265fe344f14132364859a78bdbbc2068577170693da57fb96d636e282  base_models/warping_module.pth
+3652d5a3f95099141a56986aaddec92fadf0a73c87a20fac9a2c07c32b28b611  retargeting_models/stitching_retargeting_module.pth"
 PY=${PYTHON:-python3}
 
 extract() {
@@ -59,8 +65,8 @@ install() {
   for w in $WEIGHTS; do
     f="$LP/pretrained_weights/liveportrait/$w"
     if [ ! -s "$f" ]; then mkdir -p "$(dirname "$f")"; curl -fsSL --retry 3 -o "$f" "$HF/$w"; fi
-    sha256sum "$f"
   done
+  (cd "$LP/pretrained_weights/liveportrait" && echo "$SUMS" | sha256sum -c -) || { echo "MODEL FILES DO NOT MATCH - stopping"; exit 1; }
   cd "$APP" && LIVEPORTRAIT_DIR="$LP" $PY -c "from cloudface.renderers import LivePortraitRenderer; r=LivePortraitRenderer(); print('GPU check OK:', r.gpu)"
   touch "$BASE/.mirrorcall_installed___VERSION__"
   echo "Installed."

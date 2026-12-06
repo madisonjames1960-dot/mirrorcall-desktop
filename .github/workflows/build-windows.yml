@@ -126,6 +126,7 @@ jobs:
           $p = Start-Process "$app\MirrorCall.exe" -ArgumentList "--pro-check","$PWD\pro-check.json" -Wait -PassThru
           Get-Content pro-check.json
           Get-Content "$pack\server.log" -Tail 30 -ErrorAction SilentlyContinue
+          if (Test-Path pro-check.jpg) { "PREVIEW-BEGIN pro-check.jpg"; [Convert]::ToBase64String([IO.File]::ReadAllBytes("pro-check.jpg")); "PREVIEW-END" }
           $r = Get-Content pro-check.json | ConvertFrom-Json
           if ($p.ExitCode -ne 0 -or -not $r.ok) { throw "Pro engine end-to-end check failed" }
 
@@ -185,8 +186,13 @@ jobs:
           python -c "import cv2; from mirrorcall.benchmark import sample_face; cv2.imwrite('qa_in/me.jpg', cv2.cvtColor(sample_face(), cv2.COLOR_RGB2BGR))"
           cp LivePortrait/assets/examples/driving/d0.mp4 qa_in/talk_d0.mp4
           cp LivePortrait/assets/examples/driving/d6.mp4 qa_in/move_d6.mp4
-          LIVEPORTRAIT_DIR=$PWD/LivePortrait python -m cloudface.phase_a --photo qa_in/me.jpg --out qa_out --max-frames 60
+          LIVEPORTRAIT_DIR=$PWD/LivePortrait python -m cloudface.phase_a --photo qa_in/me.jpg --out qa_out --max-frames 24
           cat qa_out/report.txt
+          # small previews in the log (artifact storage is not reachable from every review tool)
+          for f in qa_out/*_middle_frame.jpg; do
+            python -c "import cv2,sys; i=cv2.imread(sys.argv[1]); i=cv2.resize(i,(1200,int(1200*i.shape[0]/i.shape[1]))); cv2.imwrite('p.jpg',i,[cv2.IMWRITE_JPEG_QUALITY,70])" "$f"
+            echo "PREVIEW-BEGIN $f"; base64 -w0 p.jpg; echo; echo "PREVIEW-END"
+          done
       - name: One-file cloud server
         run: python tools/make_cloud_bundle.py
       - uses: actions/upload-artifact@v6
