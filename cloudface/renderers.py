@@ -8,9 +8,11 @@ and return the twin's face crop. The MirrorCall app pastes it back into the full
 """
 from __future__ import annotations
 
+import math
 import os
 import sys
 import threading
+import time
 from typing import Optional
 
 import cv2
@@ -36,6 +38,49 @@ class StubRenderer:
         return np.clip(out, 0, 255).astype(np.uint8)
 
 
+class MotionSmoother:
+    """One Euro filter on LivePortrait's motion numbers (head angles, expression, position, scale).
+
+    Smoothing the motion (not the picture) removes frame-to-frame shimmer while keeping fast
+    moves sharp: the filter relaxes automatically when the face moves quickly.
+    """
+    KEYS = ("pitch", "yaw", "roll", "exp", "t", "scale")
+
+    # how fast the filter relaxes with speed; head angles are in degrees, the rest are small numbers
+    BETA = {"pitch": 0.005, "yaw": 0.005, "roll": 0.005, "exp": 0.5, "t": 0.5, "scale": 0.5}
+
+    def __init__(self, min_cutoff: float = 1.0, d_cutoff: float = 1.0):
+        self.min_cutoff, self.d_cutoff = min_cutoff, d_cutoff
+        self._x = self._dx = None
+        self._t = None
+
+    def reset(self) -> None:
+        self._x = self._dx = self._t = None
+
+    @staticmethod
+    def _alpha(cutoff, dt):
+        return 1.0 / (1.0 + 1.0 / (2 * math.pi * cutoff * dt))
+
+    def __call__(self, d: dict, now: Optional[float] = None) -> dict:
+        now = time.perf_counter() if now is None else now
+        x = {k: d[k].clone() for k in self.KEYS}
+        if self._x is None:
+            self._x, self._dx, self._t = x, {k: v * 0 for k, v in x.items()}, now
+            return {**d, **x}
+        dt = max(now - self._t, 1e-3)
+        self._t = now
+        out = {}
+        for k in self.KEYS:
+            dx = (x[k] - self._x[k]) / dt
+            a_d = self._alpha(self.d_cutoff, dt)
+            self._dx[k] = a_d * dx + (1 - a_d) * self._dx[k]
+            cutoff = self.min_cutoff + self.BETA[k] * self._dx[k].abs()
+            a = 1.0 / (1.0 + 1.0 / (2 * math.pi * cutoff * dt))
+            self._x[k] = a * x[k] + (1 - a) * self._x[k]
+            out[k] = self._x[k]
+        return {**d, **out}
+
+
 class LivePortraitRenderer:
     """Photo-real face animation with LivePortrait (code + weights: MIT licence).
 
@@ -45,7 +90,7 @@ class LivePortraitRenderer:
     """
 
     def __init__(self, liveportrait_dir: Optional[str] = None, device_id: int = 0, half: bool = True,
-                 load_weights: bool = True):
+                 load_weights: bool = True, smooth: Optional[bool] = None):
         root = liveportrait_dir or os.environ.get("LIVEPORTRAIT_DIR", "/workspace/LivePortrait")
         if root not in sys.path:
             sys.path.insert(0, root)
@@ -78,6 +123,11 @@ class LivePortraitRenderer:
         self._lock = threading.Lock()
         self._s = None
         self._d0 = None
+        # motion smoothing: off unless asked (env CLOUDFACE_SMOOTH=1), so the live service is unchanged
+        if smooth is None:
+            smooth = os.environ.get("CLOUDFACE_SMOOTH", "0") == "1"
+        self.smoother = MotionSmoother() if smooth else None
+        self.timings = {}                          # last frame: ms per step (for Phase A measurements)
 
     def prepare(self, source_rgb: np.ndarray) -> None:
         w = self.w
@@ -96,8 +146,20 @@ class LivePortraitRenderer:
         if self._s is None:
             raise RuntimeError("no source")
         w, torch = self.w, self._torch
+        cuda = torch.cuda.is_available()
+
+        def tick():
+            if cuda:
+                torch.cuda.synchronize()
+            return time.perf_counter()
         with self._lock, torch.no_grad():
+            t0 = tick()
             d = w.get_kp_info(w.prepare_source(driver_rgb))
+            t1 = tick()
+            if self.smoother is not None:
+                if reset or self._d0 is None:
+                    self.smoother.reset()
+                d = self.smoother(d)
             R_d = self._rot(d["pitch"], d["yaw"], d["roll"])
             if reset or self._d0 is None:
                 self._d0 = (d, R_d)
@@ -111,8 +173,15 @@ class LivePortraitRenderer:
             t[..., 2].fill_(0)
             x_d = scale * (si["kp"] @ R_new + delta) + t
             x_d = w.stitching(s["x"], x_d)
+            t2 = tick()
             out = w.warp_decode(s["f"], s["x"], x_d)["out"]
-            return w.parse_output(out)[0]
+            t3 = tick()
+            img = w.parse_output(out)[0]
+            t4 = tick()
+            self.timings = {"motion_ms": (t1 - t0) * 1000, "keypoints_ms": (t2 - t1) * 1000,
+                            "warp_decode_ms": (t3 - t2) * 1000, "output_ms": (t4 - t3) * 1000,
+                            "total_ms": (t4 - t0) * 1000}
+            return img
 
 
 def make_renderer(kind: Optional[str] = None):

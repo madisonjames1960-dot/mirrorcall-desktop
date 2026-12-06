@@ -37,3 +37,24 @@ an access code from you. You decide hours and price; the server counts hours for
   `IDLE_STOP_MIN` does this automatically. Price your hours above your cost.
 - If the pod is stopped, start it again in RunPod before customers' calls (the address stays the same
   for the same pod).
+
+## Phase A test: Standard vs LivePortrait on your own face (about 1 hour, ~$1-3)
+
+**Record first (on your phone or laptop):** good front light, plain background, face filling about a third of the frame, 15-30 seconds each.
+- `me.jpg` - a front-facing photo: eyes open, mouth closed, relaxed.
+- `talk.mp4` - talk normally (count 1 to 20, say a few sentences).
+- `turn.mp4` - slowly turn your head left, right, then up and down.
+- `blink.mp4` - blink, smile, raise eyebrows, open your mouth wide.
+
+**Run on the GPU:**
+1. Start your pod in RunPod (RTX 4090). Open its Web Terminal.
+2. Get the test code: `cd /workspace/MirrorCall && git fetch origin && git checkout animation-fixes && git pull`
+3. Upload the photo and clips into `/workspace/phase_a/input/` (Jupyter or the pod's file upload).
+4. Run: `bash /workspace/MirrorCall/cloudface/phase_a.sh`
+5. Download `/workspace/phase_a/results.zip`: one side-by-side video per clip, plus `report.txt` with the speed numbers.
+
+**Delay test (from where your customers are):** run `bash /workspace/MirrorCall/cloudface/start.sh`, then open
+`https://<pod-address>-8000.proxy.runpod.net/latency` on your laptop and on your phone (mobile data).
+Screenshot both results.
+
+**Then stop the pod** in RunPod so it stops charging.

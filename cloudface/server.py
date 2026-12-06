@@ -47,6 +47,22 @@ def encode_jpeg(rgb: np.ndarray, size: int, quality: int) -> bytes:
     return buf.tobytes()
 
 
+LATENCY_PAGE = """<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MirrorCall delay test</title><style>body{font:18px system-ui;margin:2em;max-width:36em}b{font-size:1.6em}</style>
+</head><body><h2>MirrorCall Cloud delay test</h2><p id="s">Measuring... (about 10 seconds)</p><div id="r"></div>
+<script>
+(async()=>{const t=[];for(let i=0;i<40;i++){const a=performance.now();
+try{await fetch('health?x='+Math.random(),{cache:'no-store'});t.push(performance.now()-a);}catch(e){}
+await new Promise(r=>setTimeout(r,200));}
+if(!t.length){document.getElementById('s').textContent='Could not reach the server.';return;}
+t.sort((a,b)=>a-b);const q=p=>Math.round(t[Math.min(t.length-1,Math.floor(p*t.length))]);
+const med=q(0.5),p90=q(0.9);document.getElementById('s').textContent='Done ('+t.length+' tries).';
+document.getElementById('r').innerHTML='Typical delay: <b>'+med+' ms</b><br>Slow moments (90%): <b>'+p90+' ms</b><br><br>'+
+(med<120?'Good for live calls.':med<200?'OK for calls (small lip delay, MirrorCall corrects it).':'Too slow for smooth calls from here.')+
+'<br><br>Please send a screenshot of this page.';})();
+</script></body></html>"""
+
+
 class Usage:
     """Hours used per customer, saved to disk (survives restarts)."""
 
@@ -99,6 +115,10 @@ class CloudFace:
         return web.json_response({"ok": True, "renderer": getattr(r, "name", "loading"),
                                   "gpu": getattr(r, "gpu", "?"), "sessions": self.sessions,
                                   "max_sessions": self.max_sessions})
+
+    async def latency(self, request):
+        """A page anyone can open in a browser (laptop or phone) to measure the delay to this server."""
+        return web.Response(text=LATENCY_PAGE, content_type="text/html")
 
     async def check(self, request):
         data = self._auth(request)
@@ -226,6 +246,7 @@ class CloudFace:
 def build_app(cf: CloudFace) -> web.Application:
     app = web.Application(client_max_size=MAX_MSG)
     app["cf"] = cf
+    app.router.add_get("/latency", cf.latency)
     app.router.add_get("/health", cf.health)
     app.router.add_get("/v1/check", cf.check)
     app.router.add_get("/v1/session", cf.session)
