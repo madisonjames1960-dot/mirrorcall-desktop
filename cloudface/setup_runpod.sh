@@ -3,19 +3,27 @@
 # Run in the pod's terminal:   bash /workspace/MirrorCall/cloudface/setup_runpod.sh
 set -euo pipefail
 cd /workspace
-echo "== 1/4 LivePortrait engine (MIT licence) =="
+echo "== 1/5 LivePortrait engine for Twin mode (MIT licence) =="
 if [ ! -d LivePortrait ]; then
   git clone https://github.com/KlingTeam/LivePortrait
   git -C LivePortrait checkout 9b294b3d0536135442ea73cb01e6cb3ca7029dd3   # the exact version MirrorCall was built against
 fi
-echo "== 2/4 Python packages =="
+echo "== 2/5 Python packages =="
 pip install -q -r /workspace/MirrorCall/cloudface/requirements.txt
 pip install -q pyyaml tyro rich imageio "huggingface_hub[cli]"
-echo "== 3/4 AI model files (about 500 MB) =="
+echo "== 3/5 AI model files for Twin mode (about 500 MB) =="
 huggingface-cli download KwaiVGI/LivePortrait --local-dir LivePortrait/pretrained_weights \
   --include "liveportrait/base_models/*" "liveportrait/retargeting_models/*"
-echo "== 4/4 Quick check on the GPU =="
+echo "== 4/5 Face Swap mode (personal use only: inswapper_128 is a non-commercial model) =="
+pip install -q insightface==0.7.3 onnxruntime-gpu
+mkdir -p /workspace/models
+if [ ! -f /workspace/models/inswapper_128_fp16.onnx ]; then
+  wget -q -O /workspace/models/inswapper_128_fp16.onnx \
+    https://huggingface.co/hacksider/deep-live-cam/resolve/main/inswapper_128_fp16.onnx
+fi
+echo "== 5/5 Quick check on the GPU =="
 cd /workspace/MirrorCall
-python -c "from cloudface.renderers import LivePortraitRenderer; r=LivePortraitRenderer('/workspace/LivePortrait'); print('GPU:', r.gpu)"
+python -c "from cloudface.renderers import LivePortraitRenderer; r=LivePortraitRenderer('/workspace/LivePortrait'); print('Twin mode GPU:', r.gpu)"
+python -c "from cloudface.renderers import SwapRenderer; r=SwapRenderer(); print('Face Swap mode:', r.gpu)"
 echo
 echo "Setup done. Start the server with:  bash /workspace/MirrorCall/cloudface/start.sh"

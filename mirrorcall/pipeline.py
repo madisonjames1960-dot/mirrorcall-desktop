@@ -318,7 +318,8 @@ class Pipeline:
                 twin = self._engine.render(lm, params)
             except Exception as e:
                 twin = self._fallback_render(e, lm, params)
-            twin = self._match_light(twin, rgb, lm)
+            if not getattr(self._engine, "real_scene", False):   # face swap already shows your real room
+                twin = self._match_light(twin, rgb, lm)
             t2 = time.perf_counter()
             out = self._compositor.compose(twin, label=True,   # disclosure tag always on
                                            tag=getattr(self.cfg, "disclosure_text", "Digital twin"))

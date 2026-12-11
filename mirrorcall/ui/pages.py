@@ -612,7 +612,7 @@ class LivePage(QWidget):
     @staticmethod
     def _cloud_status(p) -> str:
         eng = getattr(p, "_engine", None)
-        st = getattr(eng, "stats", None) if getattr(eng, "name", "") == "cloud_face" else None
+        st = getattr(eng, "stats", None) if getattr(eng, "name", "") in ("cloud_face", "cloud_swap") else None
         if not st:
             return ""
         left = st.get("left_h")

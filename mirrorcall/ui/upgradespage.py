@@ -14,7 +14,8 @@ from PySide6.QtCore import QTimer, QUrl
 from PySide6.QtGui import QDesktopServices
 import datetime
 
-from PySide6.QtWidgets import QGroupBox, QHBoxLayout, QLineEdit, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (QComboBox, QGroupBox, QHBoxLayout, QLineEdit, QPushButton, QVBoxLayout,
+                               QWidget)
 
 from .. import cloud, upgrades
 from ..engines import ENGINES
@@ -112,6 +113,18 @@ class UpgradesPage(QWidget):
         fr.addWidget(self.face_remove_btn)
         fr.addStretch()
         face_layout.addWidget(self.face_actions)
+        # what the cloud does: animate the photo (Twin) or put the face on your real body (Face Swap)
+        self.mode_row = QWidget()
+        mr = QHBoxLayout(self.mode_row)
+        mr.setContentsMargins(0, 0, 0, 0)
+        mr.addWidget(label("Cloud mode:"))
+        self.mode_box = QComboBox()
+        self.mode_box.addItem("Twin - the photo comes alive", "face")
+        self.mode_box.addItem("Face Swap - your body, new face (personal use only)", "swap")
+        self.mode_box.setCurrentIndex(1 if getattr(st.settings, "cloud_mode", "face") == "swap" else 0)
+        self.mode_box.currentIndexChanged.connect(self.mode_changed)
+        mr.addWidget(self.mode_box, 1)
+        face_layout.addWidget(self.mode_row)
         self.code_msg = ""
         self.groups = {"hw": g1, "pro": g2}
         lay.addStretch()
@@ -193,11 +206,13 @@ class UpgradesPage(QWidget):
         about = ("Your face and head move like you, photo-real. It runs on a powerful rented graphics server, "
                  "so it works on any laptop. Needs good internet (Wi-Fi or strong 4G/5G). Priced per hour of use.")
         code = cloud.load_code()
-        test = upgrades.saved_tests(self.st.settings).get("cloud_face")
+        mode = getattr(self.st.settings, "cloud_mode", "face")
+        test = upgrades.saved_tests(self.st.settings).get(self._engine_for(mode))
+        what = "Face Swap" if mode == "swap" else "Cloud Face"
         lbl, req = self.cloud["cloud_face"]
         extra = ("<br>" + self.code_msg) if self.code_msg else ""
-        if self._testing == "cloud_face":
-            lbl.setText("Testing your Cloud Face connection… (about 10 seconds)")
+        if self._testing in ("cloud_face", "cloud_swap"):
+            lbl.setText(f"Testing your {what} connection… (about 10 seconds)")
             show_req, show_code, show_actions = False, False, False
         elif code is None:
             lbl.setText(about + "<br>" + safe + extra)
@@ -208,7 +223,7 @@ class UpgradesPage(QWidget):
                         + extra)
             show_req, show_code, show_actions = True, True, True
         elif test and test.get("ok"):
-            lbl.setText(_c(f"✓ Cloud Face is active for {code.customer}. {test['message']}", GOOD) + "<br>"
+            lbl.setText(_c(f"✓ {what} is active for {code.customer}. {test['message']}", GOOD) + "<br>"
                         + _c("It is used automatically in your calls. If the internet drops, MirrorCall "
                              "switches to Standard by itself.", MUTED) + extra)
             show_req, show_code, show_actions = False, False, True
@@ -217,11 +232,12 @@ class UpgradesPage(QWidget):
                         + "<br>" + _c("Standard is used until a test passes.", MUTED) + extra)
             show_req, show_code, show_actions = False, False, True
         else:
-            lbl.setText("Your access code is saved. Run the connection test to switch Cloud Face on." + extra)
+            lbl.setText(f"Your access code is saved. Run the connection test to switch {what} on." + extra)
             show_req, show_code, show_actions = False, False, True
         req.setVisible(show_req)
         self.code_row.setVisible(show_code)
         self.face_actions.setVisible(show_actions)
+        self.mode_row.setVisible(code is not None and not code.expired and self._testing is None)
 
     # ---------- Cloud Face code ----------
     def activate_code(self) -> None:
@@ -235,14 +251,31 @@ class UpgradesPage(QWidget):
         self.code_edit.clear()
         self.code_msg = ""
         self._forget_test("cloud_face")
+        self._forget_test("cloud_swap")
         self.start_cloud_test()
 
     def remove_code(self) -> None:
         cloud.forget_code()
         self._forget_test("cloud_face")
+        self._forget_test("cloud_swap")
         self.code_msg = _c("Access code removed from this computer.", MUTED)
         self.refresh()
         self.on_change()
+
+    @staticmethod
+    def _engine_for(mode: str) -> str:
+        return "cloud_swap" if mode == "swap" else "cloud_face"
+
+    def mode_changed(self) -> None:
+        mode = self.mode_box.currentData()
+        self.st.settings.cloud_mode = mode
+        self.st.settings.save()
+        test = upgrades.saved_tests(self.st.settings).get(self._engine_for(mode))
+        if cloud.load_code() is not None and not (test and test.get("ok")):
+            self.start_cloud_test()          # first time in this mode: prove it works before using it
+        else:
+            self.refresh()
+            self.on_change()
 
     def _forget_test(self, name: str) -> None:
         tests = upgrades.saved_tests(self.st.settings)
@@ -256,12 +289,18 @@ class UpgradesPage(QWidget):
             self.code_msg = _c("Stop the live session first, then run the test.", WARN)
             self.refresh()
             return
-        self._testing, self._test_result = "cloud_face", None
+        mode = getattr(self.st.settings, "cloud_mode", "face")
+        self._testing, self._test_result = self._engine_for(mode), None
         self.code_msg = ""
         self.refresh()
 
+        name = self._testing
+
         def work():
-            self._test_result = upgrades.test_cloud_face()
+            try:
+                self._test_result = upgrades.test_cloud(mode)
+            except Exception as e:           # never leave the page stuck on "Testing..."
+                self._test_result = upgrades.EngineTest(name, False, 0.0, f"Test failed: {e}")
 
         threading.Thread(target=work, daemon=True).start()
         self.timer.start(300)
@@ -293,7 +332,7 @@ class UpgradesPage(QWidget):
         if self._test_result is None:
             return
         self.timer.stop()
-        gpu = "" if self._test_result.engine == "cloud_face" else self.st.gpu_key
+        gpu = "" if self._test_result.engine in ("cloud_face", "cloud_swap") else self.st.gpu_key
         upgrades.save_test(self.st.settings, self._test_result, gpu)
         self.st.settings.save()
         self._testing = None

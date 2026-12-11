@@ -22,11 +22,11 @@ SECRET = "seller-secret-0123456789abcdef"
 class LiveServer:
     """A real Cloud Face server in a background thread (stand-in renderer, no GPU)."""
 
-    def __init__(self, tmp_path, max_sessions=2, renderer=None):
+    def __init__(self, tmp_path, max_sessions=2, renderer=None, swap_renderer=None, modes=None):
         s = socket.socket(); s.bind(("127.0.0.1", 0)); self.port = s.getsockname()[1]; s.close()
         self.url = f"http://127.0.0.1:{self.port}"
         self.cf = CloudFace(SECRET, renderer or StubRenderer(), max_sessions=max_sessions,
-                            usage_path=tmp_path / "usage.json")
+                            usage_path=tmp_path / "usage.json", swap_renderer=swap_renderer, modes=modes)
         self.loop = asyncio.new_event_loop()
         self.started = threading.Event()
         threading.Thread(target=self._run, daemon=True).start()
@@ -215,8 +215,8 @@ def test_page_activate_code_end_to_end(server, monkeypatch, tmp_path):
     from mirrorcall.ui.state import AppState
     from mirrorcall.ui.upgradespage import UpgradesPage
     app = QApplication.instance() or QApplication([])
-    real = upgrades.test_cloud_face
-    monkeypatch.setattr(upgrades, "test_cloud_face", lambda **k: real(code=cloud.load_code(), seconds=2.0))
+    real = upgrades.test_cloud
+    monkeypatch.setattr(upgrades, "test_cloud", lambda mode, **k: real(mode, code=cloud.load_code(), seconds=2.0))
     cloud.forget_code()
     st = AppState()
     st._gpus = []

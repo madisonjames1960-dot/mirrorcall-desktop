@@ -120,3 +120,89 @@ def make_renderer(kind: Optional[str] = None):
     if kind == "stub":
         return StubRenderer()
     return LivePortraitRenderer()
+
+
+# ---------------------------------------------------------------------------------------------
+# Face Swap: your real webcam picture (body, hands, room), with the chosen face drawn over yours.
+# ---------------------------------------------------------------------------------------------
+class StubSwapRenderer:
+    """Not a real swap: stamps a small copy of the chosen face on the frame - proves data flows."""
+    name = "stub swap (connection test only)"
+    gpu = "none"
+
+    def __init__(self):
+        self._src = None
+
+    def prepare(self, source_rgb: np.ndarray) -> None:
+        self._src = cv2.resize(source_rgb, (64, 64), interpolation=cv2.INTER_AREA)
+
+    def render(self, frame_rgb: np.ndarray, reset: bool = False) -> np.ndarray:
+        if self._src is None:
+            raise RuntimeError("no source")
+        out = frame_rgb.copy()
+        h, w = out.shape[:2]
+        y, x = h // 2 - 32, w // 2 - 32
+        if y >= 0 and x >= 0:
+            out[y:y + 64, x:x + 64] = self._src
+        return out
+
+
+class SwapRenderer:
+    """Live face swap with InsightFace (detector) + inswapper_128 (the model Deep-Live-Cam uses).
+
+    LICENCE: InsightFace's pretrained models, including inswapper_128, are for NON-COMMERCIAL
+    research use only. This mode is for personal use; selling it needs a licence from InsightFace.
+    """
+
+    def __init__(self, model_path: Optional[str] = None, det_size: int = 640):
+        import insightface
+        import onnxruntime as ort
+        path = model_path or os.environ.get("SWAP_MODEL", "/workspace/models/inswapper_128_fp16.onnx")
+        if not os.path.exists(path):
+            raise RuntimeError(f"Face swap model not found at {path} - run setup_runpod.sh")
+        prov = [p for p in ("CUDAExecutionProvider", "CPUExecutionProvider") if p in ort.get_available_providers()]
+        self.app = insightface.app.FaceAnalysis(name="buffalo_l", providers=prov,
+                                                allowed_modules=["detection", "recognition"])
+        self.app.prepare(ctx_id=0 if "CUDAExecutionProvider" in prov else -1, det_size=(det_size, det_size))
+        self.swapper = insightface.model_zoo.get_model(path, providers=prov)
+        self.gpu = "CUDA" if "CUDAExecutionProvider" in prov else "CPU"
+        try:
+            import torch
+            if torch.cuda.is_available():
+                self.gpu = torch.cuda.get_device_name(0)
+        except Exception:
+            pass
+        self.name = "Face swap (inswapper_128)"
+        self._lock = threading.Lock()
+        self._source = None
+
+    def prepare(self, source_rgb: np.ndarray) -> None:
+        bgr = cv2.cvtColor(source_rgb, cv2.COLOR_RGB2BGR)
+        with self._lock:
+            faces = self.app.get(bgr)
+        if not faces:
+            raise ValueError("no face found in the photo")
+        self._source = max(faces, key=lambda f: (f.bbox[2] - f.bbox[0]) * (f.bbox[3] - f.bbox[1]))
+
+    def render(self, frame_rgb: np.ndarray, reset: bool = False) -> np.ndarray:
+        if self._source is None:
+            raise RuntimeError("no source")
+        bgr = cv2.cvtColor(frame_rgb, cv2.COLOR_RGB2BGR)
+        with self._lock:
+            faces = self.app.get(bgr)
+            if not faces:
+                return frame_rgb                     # nobody in view: send the picture back unchanged
+            target = max(faces, key=lambda f: (f.bbox[2] - f.bbox[0]) * (f.bbox[3] - f.bbox[1]))
+            out = self.swapper.get(bgr, target, self._source, paste_back=True)
+        return cv2.cvtColor(out, cv2.COLOR_BGR2RGB)
+
+
+MODES = ("face", "swap")
+
+
+def make_renderer_for(mode: str):
+    """Real renderers per mode; CLOUDFACE_RENDERER=stub gives the test stand-ins."""
+    stub = os.environ.get("CLOUDFACE_RENDERER", "").lower() == "stub"
+    if mode == "swap":
+        return StubSwapRenderer() if stub else SwapRenderer()
+    return StubRenderer() if stub else LivePortraitRenderer()

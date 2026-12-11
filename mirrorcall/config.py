@@ -20,7 +20,8 @@ class Settings:
     engine: str = "lite"
     engine_mode: str = "auto"                 # auto = best engine proven to work on this computer
     upgrade_contact: str = "+2348144688722"   # WhatsApp for Cloud upgrade requests
-    show_pro_upgrade: bool = False            # local Pro option (own NVIDIA card) - off: Cloud only
+    show_pro_upgrade: bool = False
+    cloud_mode: str = "face"                  # face = photo comes alive | swap = your body, new face            # local Pro option (own NVIDIA card) - off: Cloud only
     active_profile: Optional[str] = None
     expression_gain: float = 1.0              # 0.5 .. 1.5
     head_motion_gain: float = 1.0             # 0 .. 1.5

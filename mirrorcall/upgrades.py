@@ -179,6 +179,9 @@ def best_engine(settings, current_gpu: str = "") -> str:
     """Auto mode: the best engine that is proven to work here, else Standard."""
     from .engines import ENGINES
     usable = usable_engines(settings, current_gpu)
+    # the customer picks the cloud mode; the other cloud engine is not used
+    skip = {"face": "cloud_swap", "swap": "cloud_face"}.get(getattr(settings, "cloud_mode", "face"), "cloud_swap")
+    usable = [n for n in usable if n != skip]
     if getattr(settings, "engine_mode", "auto") == "manual" and settings.engine in usable:
         return settings.engine
     ranked = sorted(usable, key=lambda n: getattr(ENGINES[n], "rank", 0), reverse=True)
@@ -203,15 +206,34 @@ CLOUD_PASS_FPS = 15.0          # frames/s that must come back from the cloud
 CLOUD_MAX_DELAY_MS = 700.0     # above this, talking feels out of sync
 
 
-def test_cloud_face(code=None, seconds: float = 4.0, fps: int = 20, client_factory=None) -> EngineTest:
+SWAP_PASS_FPS = 12.0           # face swap sends whole pictures: a little lower is still smooth
+SWAP_MAX_DELAY_MS = 900.0
+
+
+def test_cloud_swap(code=None, seconds: float = 4.0, fps: int = 15, client_factory=None) -> EngineTest:
+    """Face Swap connection test: same as Cloud Face, with whole pictures."""
+    from .engines.cloud_swap import CloudSwapEngine
+    return test_cloud_face(code, seconds, fps, client_factory, engine_cls=CloudSwapEngine,
+                           pass_fps=SWAP_PASS_FPS, max_delay=SWAP_MAX_DELAY_MS)
+
+
+def test_cloud(mode: str, code=None, seconds: float = 4.0) -> EngineTest:
+    return test_cloud_swap(code, seconds) if mode == "swap" else test_cloud_face(code, seconds)
+
+
+def test_cloud_face(code=None, seconds: float = 4.0, fps: int = 20, client_factory=None,
+                    engine_cls=None, pass_fps: float = None, max_delay: float = None) -> EngineTest:
     """Connect with the access code, animate the sample face for a few seconds, measure it."""
     from .benchmark import driver_frames, sample_face
     from . import tracking
     from .engines import EngineParams, EngineUnavailable
     from .engines.cloud_face import CloudFaceEngine
-    name = CloudFaceEngine.name
+    engine_cls = engine_cls or CloudFaceEngine
+    pass_fps = CLOUD_PASS_FPS if pass_fps is None else pass_fps
+    max_delay = CLOUD_MAX_DELAY_MS if max_delay is None else max_delay
+    name = engine_cls.name
     try:
-        eng = CloudFaceEngine(code=code, client_factory=client_factory)
+        eng = engine_cls(code=code, client_factory=client_factory)
         img = sample_face()
         ref = tracking.detect_once(img)
         tracker = tracking.FaceTracker()
@@ -245,9 +267,9 @@ def test_cloud_face(code=None, seconds: float = 4.0, fps: int = 20, client_facto
         return EngineTest(name, False, 0.0, f"Failed during the test: {e}")
     eng.close()
     hours = f" {left:g} hours left on your code." if isinstance(left, (int, float)) else ""
-    if got < CLOUD_PASS_FPS:
-        return EngineTest(name, False, got, f"Too slow from here: {got:.0f} frames/s (needs {CLOUD_PASS_FPS:.0f}). "
+    if got < pass_fps:
+        return EngineTest(name, False, got, f"Too slow from here: {got:.0f} frames/s (needs {pass_fps:.0f}). "
                                             "Try a stronger internet connection.")
-    if delay > CLOUD_MAX_DELAY_MS:
+    if delay > max_delay:
         return EngineTest(name, False, got, f"Delay too high: {delay:.0f} ms. Try a stronger internet connection.")
     return EngineTest(name, True, got, f"Works: {got:.0f} frames/s, {delay:.0f} ms delay.{hours}")

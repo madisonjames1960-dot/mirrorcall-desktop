@@ -125,6 +125,12 @@ MirrorCall tests the connection (speed and delay) and switches Cloud Face on onl
 During calls the Live Session screen shows the cloud delay and hours left. If the internet or the
 cloud fails, MirrorCall switches to Standard by itself and the call continues.
 
+**Face Swap mode (personal use only):** with an active access code, choose **Upgrades -> Cloud mode ->
+Face Swap**. Your real webcam picture (body, hands, room) goes to the cloud GPU and comes back with the
+chosen face (the twin photo from Twin Studio) drawn over yours. MirrorCall tests it first and only uses it
+if it is smooth; if the cloud drops, it switches to the Standard twin. It needs strong internet.
+The swap model is licensed for non-commercial use only - see LICENSES.md.
+
 **Seller (you):** set up the GPU server and make access codes - see `cloudface/README_CLOUD.md`.
 
 ## 7b. Next stages (also $0)

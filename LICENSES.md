@@ -25,3 +25,7 @@ Project (https://obsproject.com) under the GNU General Public License v2. The co
 code for that exact version is at https://github.com/obsproject/obs-studio (tag for the bundled
 version). On request, MirrorCall will also supply a copy of that source code for at least three
 years from distribution, at no more than the cost of providing it: contact https://mirrorcall.site.
+
+Face Swap mode (server side, optional): InsightFace (code MIT) with its buffalo_l detector and the
+inswapper_128 swap model. These MODELS are licensed for NON-COMMERCIAL research use only - Face Swap
+is for personal use; commercial use needs a licence from InsightFace (contact@insightface.ai).

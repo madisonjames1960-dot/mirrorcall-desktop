@@ -37,3 +37,13 @@ an access code from you. You decide hours and price; the server counts hours for
   `IDLE_STOP_MIN` does this automatically. Price your hours above your cost.
 - If the pod is stopped, start it again in RunPod before customers' calls (the address stays the same
   for the same pod).
+
+## Face Swap mode (personal use only)
+The same server also offers **Face Swap**: the customer's real webcam picture (body, hands, room)
+with the chosen face drawn over theirs. Customers pick it in MirrorCall -> Upgrades -> Cloud mode.
+- `setup_runpod.sh` installs it (InsightFace + the inswapper_128 model, about 280 MB).
+- `start.sh` turns on both modes (`CLOUDFACE_MODES=face,swap`).
+- **Licence:** InsightFace's models, including inswapper_128, are for non-commercial research use.
+  Do not sell Face Swap without a licence from InsightFace (contact@insightface.ai).
+- It needs stronger internet than Twin mode (whole pictures go up and down).
+- Use only faces of people who agreed (or your own / made-up faces).
