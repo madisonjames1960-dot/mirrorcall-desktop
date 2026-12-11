@@ -612,7 +612,12 @@ class LivePage(QWidget):
     @staticmethod
     def _cloud_status(p) -> str:
         eng = getattr(p, "_engine", None)
-        st = getattr(eng, "stats", None) if getattr(eng, "name", "") in ("cloud_face", "cloud_swap") else None
+        name = getattr(eng, "name", "")
+        if name == "local_swap":
+            s = eng.stats
+            return (f"<br>Face Swap test: {s.get('updates_per_s', 0)} updates/s "
+                    f"({s.get('swap_ms', 0)} ms each) - free laptop test, slower than the cloud")
+        st = getattr(eng, "stats", None) if name in ("cloud_face", "cloud_swap") else None
         if not st:
             return ""
         left = st.get("left_h")

@@ -58,6 +58,13 @@ def list_cameras(max_index: int = 5):
     return found
 
 
+def _title(engine_name: str) -> str:
+    """Readable engine name for messages, e.g. 'Face Swap test (this laptop, slow)'."""
+    from .engines import ENGINES
+    cls = ENGINES.get(engine_name)
+    return getattr(cls, "title", engine_name) if cls else engine_name
+
+
 @dataclass
 class PipelineConfig:
     camera_index: int = 0
@@ -171,7 +178,7 @@ class Pipeline:
                 raise
             # the chosen engine can't start here: use Standard so the session still works
             log.warning("Engine %s could not start: %s", self._engine_name, e)
-            self.stats.notice = f"The {self._engine_name} engine could not start, so Standard is used. ({e})"
+            self.stats.notice = f"{_title(self._engine_name)} could not start, so Standard is used. ({e})"
             self._engine_name = "lite"
             eng = create_engine("lite", quality)
             eng.load_reference(self._ref, self._ref_lm)
@@ -393,7 +400,7 @@ class Pipeline:
         self._engine = self._make_engine(self.quality)
         if lm is not None:
             self._engine.set_neutral(lm)       # instant calibration from your current face
-        self.stats.notice = f"The {failed} engine stopped working, so MirrorCall switched to Standard. Your call continues."
+        self.stats.notice = f"{_title(failed)} stopped working, so MirrorCall switched to Standard. Your call continues."
         return self._engine.render(lm, params)
 
     def _change_quality(self, step: int) -> None:

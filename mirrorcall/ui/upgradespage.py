@@ -14,10 +14,10 @@ from PySide6.QtCore import QTimer, QUrl
 from PySide6.QtGui import QDesktopServices
 import datetime
 
-from PySide6.QtWidgets import (QComboBox, QGroupBox, QHBoxLayout, QLineEdit, QPushButton, QVBoxLayout,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QGroupBox, QHBoxLayout, QLineEdit, QPushButton, QVBoxLayout,
                                QWidget)
 
-from .. import cloud, upgrades
+from .. import cloud, faceswap, upgrades
 from ..engines import ENGINES
 from .state import AppState
 from .widgets import label
@@ -70,6 +70,30 @@ class UpgradesPage(QWidget):
         r2.addStretch()
         l2.addLayout(r2)
         lay.addWidget(g2)
+
+        # ---- free Face Swap test on this laptop (before paying for a cloud GPU) ----
+        g4 = QGroupBox("Test Face Swap free on this laptop (slow)")
+        l4 = QVBoxLayout(g4)
+        self.local_lbl = label("")
+        l4.addWidget(self.local_lbl)
+        r4 = QHBoxLayout()
+        self.local_dl_btn = QPushButton(f"Download test files ({faceswap.DOWNLOAD_MB} MB)")
+        self.local_dl_btn.clicked.connect(self.download_local)
+        self.local_speed_btn = QPushButton("Check speed on this laptop")
+        self.local_speed_btn.clicked.connect(self.check_local_speed)
+        r4.addWidget(self.local_dl_btn)
+        r4.addWidget(self.local_speed_btn)
+        r4.addStretch()
+        l4.addLayout(r4)
+        self.local_check = QCheckBox("Use the Face Swap test in my next live session")
+        self.local_check.setChecked(bool(getattr(st.settings, "local_swap_test", False)))
+        self.local_check.toggled.connect(self.local_toggled)
+        l4.addWidget(self.local_check)
+        lay.addWidget(g4)
+        self._dl = None            # (progress 0..1, error or None, done)
+        self._speed = None         # (running, result text)
+        self.local_timer = QTimer(self)
+        self.local_timer.timeout.connect(self._poll_local)
 
         self.cloud = {}
         for kind, title, btn_text in (
@@ -194,6 +218,7 @@ class UpgradesPage(QWidget):
         # ---- Cloud (the options customers buy) ----
         safe = _c("It never starts or charges without your approval and a spending limit.", MUTED)
         self._refresh_cloud_face(safe)
+        self._refresh_local()
         self.cloud["cloud_body"][0].setText(
             "Head, body and hands move like you. Uses the most powerful servers, so it costs more per hour - "
             "made for companies. Early access: set up after a test with your own photo."
@@ -238,6 +263,94 @@ class UpgradesPage(QWidget):
         self.code_row.setVisible(show_code)
         self.face_actions.setVisible(show_actions)
         self.mode_row.setVisible(code is not None and not code.expired and self._testing is None)
+
+    # ---------- free Face Swap test on this laptop ----------
+    def _refresh_local(self) -> None:
+        ready = faceswap.models_ready()
+        why = ENGINES["local_swap"].availability() if "local_swap" in ENGINES else "not available"
+        txt = ("See how Face Swap looks with <b>your own camera</b> before paying for a cloud GPU: your real "
+               "body, hands and room, with the face from your twin photo. It runs on this laptop's normal "
+               "processor, so it is <b>slow</b> - often about 1 update per second or less; use <i>Check speed</i> "
+               "to see yours. Good for checking the look, not for calls.<br>" + _c("Personal use only - the swap model's licence is non-commercial. "
+                                         "Use your own face, a made-up face, or someone who agreed.", MUTED))
+        dl = self._dl
+        if dl and not dl[2]:
+            txt += "<br>" + _c(f"Downloading… {dl[0] * 100:.0f}%", WARN)
+        elif dl and dl[1]:
+            txt += "<br>" + _c(dl[1], BAD)
+        elif ready and why:
+            txt += "<br>" + _c(why, WARN)
+        elif ready:
+            txt += "<br>" + _c("✓ Test files are ready.", GOOD)
+        if self._speed:
+            txt += "<br>" + (_c("Checking speed…", WARN) if self._speed[0] else self._speed[1])
+        self.local_lbl.setText(txt)
+        busy = bool(dl and not dl[2]) or bool(self._speed and self._speed[0])
+        self.local_dl_btn.setVisible(not ready)
+        self.local_dl_btn.setEnabled(not busy)
+        usable = ready and not why
+        self.local_speed_btn.setVisible(usable)
+        self.local_speed_btn.setEnabled(not busy)
+        self.local_check.setVisible(usable)
+
+    def download_local(self) -> None:
+        self._dl = [0.0, None, False]
+
+        def work():
+            try:
+                faceswap.download_models(progress=lambda f: self._dl.__setitem__(0, f))
+            except Exception as e:
+                self._dl[1] = f"Download failed: {e}. Check your internet and try again."
+            self._dl[2] = True
+
+        threading.Thread(target=work, daemon=True).start()
+        self.local_timer.start(400)
+        self.refresh()
+
+    def check_local_speed(self) -> None:
+        if self.st.session_running:
+            self._speed = (False, _c("Stop the live session first, then check the speed.", WARN))
+            self.refresh()
+            return
+        self._speed = (True, "")
+
+        def work():
+            try:
+                import statistics
+                import time as _t
+                from .. import tracking
+                from ..benchmark import sample_face
+                img = sample_face()
+                lm = tracking.detect_once(img)
+                sw = faceswap.LocalSwapper()
+                sw.set_source(img, lm)
+                ms = []
+                for _ in range(3):
+                    t = _t.perf_counter()
+                    sw.swap_face(img, lm)
+                    ms.append((_t.perf_counter() - t) * 1000)
+                m = statistics.median(ms)
+                self._speed = (False, _c(f"On this laptop: about {1000 / m:.1f} updates per second "
+                                         f"({m:.0f} ms per picture). A cloud GPU is much faster.", GOOD))
+            except Exception as e:
+                self._speed = (False, _c(f"Speed check failed: {e}", BAD))
+
+        threading.Thread(target=work, daemon=True).start()
+        self.local_timer.start(400)
+        self.refresh()
+
+    def _poll_local(self) -> None:
+        self._refresh_local()
+        if not (self._dl and not self._dl[2]) and not (self._speed and self._speed[0]):
+            self.local_timer.stop()
+            self.refresh()
+            self.on_change()
+
+    def local_toggled(self, on: bool) -> None:
+        self.st.settings.local_swap_test = bool(on)
+        self.st.settings.save()
+        self.refresh()
+        self.on_change()
 
     # ---------- Cloud Face code ----------
     def activate_code(self) -> None:

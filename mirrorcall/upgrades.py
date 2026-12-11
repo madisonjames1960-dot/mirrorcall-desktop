@@ -182,6 +182,11 @@ def best_engine(settings, current_gpu: str = "") -> str:
     # the customer picks the cloud mode; the other cloud engine is not used
     skip = {"face": "cloud_swap", "swap": "cloud_face"}.get(getattr(settings, "cloud_mode", "face"), "cloud_swap")
     usable = [n for n in usable if n != skip]
+    # the free laptop test is only used when switched on (it is slow), and then it wins
+    if "local_swap" in usable:
+        if getattr(settings, "local_swap_test", False):
+            return "local_swap"
+        usable.remove("local_swap")
     if getattr(settings, "engine_mode", "auto") == "manual" and settings.engine in usable:
         return settings.engine
     ranked = sorted(usable, key=lambda n: getattr(ENGINES[n], "rank", 0), reverse=True)

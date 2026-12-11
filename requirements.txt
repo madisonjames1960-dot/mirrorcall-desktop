@@ -9,3 +9,5 @@ psutil==6.1.0
 cryptography==50.0.2
 protobuf>=4.25.3,<5  # mediapipe 0.10.x needs <5. Known issue PYSEC-2026-1805 only affects json_format.ParseDict, which MirrorCall never calls.
 aiohttp==3.14.5
+onnxruntime==1.20.1  # free Face Swap test on the laptop (CPU)
+onnx==1.17.0  # reads the swap model's face-code table

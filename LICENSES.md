@@ -29,3 +29,7 @@ years from distribution, at no more than the cost of providing it: contact https
 Face Swap mode (server side, optional): InsightFace (code MIT) with its buffalo_l detector and the
 inswapper_128 swap model. These MODELS are licensed for NON-COMMERCIAL research use only - Face Swap
 is for personal use; commercial use needs a licence from InsightFace (contact@insightface.ai).
+
+Face Swap test on the laptop (optional download, never shipped inside MirrorCall): onnxruntime (MIT),
+onnx (Apache-2.0). The model files inswapper_128.onnx and arcface_w600k_r50.onnx are downloaded by
+the user from the facefusion-assets releases; they are InsightFace models for NON-COMMERCIAL use only.

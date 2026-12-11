@@ -7,6 +7,7 @@ from .base import EngineParams, EngineUnavailable, TwinEngine
 from .lite_warp import LiteWarpEngine
 from .cloud_face import CloudFaceEngine
 from .cloud_swap import CloudSwapEngine
+from .local_swap import LocalSwapEngine
 
 
 class LivePortraitEngine(TwinEngine):
@@ -40,6 +41,7 @@ ENGINES: Dict[str, Type[TwinEngine]] = {
     LivePortraitEngine.name: LivePortraitEngine,
     CloudFaceEngine.name: CloudFaceEngine,
     CloudSwapEngine.name: CloudSwapEngine,
+    LocalSwapEngine.name: LocalSwapEngine,
 }
 
 

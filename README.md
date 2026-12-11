@@ -131,6 +131,11 @@ chosen face (the twin photo from Twin Studio) drawn over yours. MirrorCall tests
 if it is smooth; if the cloud drops, it switches to the Standard twin. It needs strong internet.
 The swap model is licensed for non-commercial use only - see LICENSES.md.
 
+**Test Face Swap free on your laptop (no cloud GPU):** Upgrades -> "Test Face Swap free on this laptop"
+-> Download test files (730 MB, once) -> Check speed -> tick "Use the Face Swap test in my next live session".
+It runs on your normal processor, so it is slow (often about 1 picture per second or less) - it shows the
+look, not a smooth call. Personal use only (the swap model's licence is non-commercial).
+
 **Seller (you):** set up the GPU server and make access codes - see `cloudface/README_CLOUD.md`.
 
 ## 7b. Next stages (also $0)
