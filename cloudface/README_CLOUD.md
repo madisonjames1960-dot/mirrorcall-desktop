@@ -41,7 +41,7 @@ an access code from you. You decide hours and price; the server counts hours for
 ## Face Swap mode (personal use only)
 The same server also offers **Face Swap**: the customer's real webcam picture (body, hands, room)
 with the chosen face drawn over theirs. Customers pick it in MirrorCall -> Upgrades -> Cloud mode.
-- `setup_runpod.sh` installs it (onnxruntime-gpu + the inswapper_128 and ArcFace models, about 730 MB).
+- `setup_runpod.sh` installs it (onnxruntime-gpu + the inswapper_128, ArcFace and GFPGAN sharpener models, about 1.07 GB). High quality (sharper swap + sharpener) is on by default; users can switch it off or keep their real mouth in Upgrades -> Face Swap look.
 - `start.sh` turns on both modes (`CLOUDFACE_MODES=face,swap`).
 - **Licence:** InsightFace's models, including inswapper_128, are for non-commercial research use.
   Do not sell Face Swap without a licence from InsightFace (contact@insightface.ai).

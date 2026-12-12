@@ -37,6 +37,12 @@ MODELS = (
     ModelFile("arcface_w600k_r50.onnx", "f1f79dc3b0b79a69f94799af1fffebff09fbd78fd96a275fd8f0cbbea23270d1", 174388474),
 )
 DOWNLOAD_MB = round(sum(m.size for m in MODELS) / 1e6)
+# face sharpener (GFPGAN 1.4, the one Deep-Live-Cam uses) - optional extra download for "High quality"
+ENHANCER = ModelFile("gfpgan_1.4.onnx", "accc4757b26bdb89b32b4d3500d4f79c9dff97c1dd7c7104bf9dcb95e3311385", 340299087)
+ENHANCER_MB = round(ENHANCER.size / 1e6)
+# where the 5 face points sit in the sharpener's 512x512 face picture (FFHQ framing)
+FFHQ_512 = np.array([[0.37691676, 0.46864664], [0.62285697, 0.46912813], [0.50123859, 0.61331904],
+                     [0.39308822, 0.72541100], [0.61150205, 0.72490465]], np.float64) * 512
 
 # the 5-point face position ArcFace / inswapper expect (eyes, nose, mouth corners) at 112x112
 ARCFACE_DST = np.array([[38.2946, 51.6963], [73.5318, 51.5014], [56.0252, 71.7366],
@@ -49,18 +55,25 @@ def models_dir() -> Path:
     return d
 
 
-def models_ready(root: Optional[Path] = None) -> bool:
+def models_ready(root: Optional[Path] = None, files=None) -> bool:
     d = root or models_dir()
-    return all((d / m.name).exists() and (d / m.name).stat().st_size == m.size for m in MODELS)
+    files = MODELS if files is None else files
+    return all((d / m.name).exists() and (d / m.name).stat().st_size == m.size for m in files)
+
+
+def enhancer_ready(root: Optional[Path] = None) -> bool:
+    return models_ready(root, (ENHANCER,))
 
 
 def download_models(progress: Optional[Callable[[float], None]] = None, root: Optional[Path] = None,
-                    base_url: str = BASE_URL, cancel: Optional[threading.Event] = None) -> None:
-    """Download both model files (about 730 MB) with a progress callback (0..1). Checks every file."""
+                    base_url: str = BASE_URL, cancel: Optional[threading.Event] = None,
+                    files=None) -> None:
+    """Download model files (swap: about 730 MB) with a progress callback (0..1). Checks every file."""
     d = root or models_dir()
-    total = sum(m.size for m in MODELS)
+    files = MODELS if files is None else files
+    total = sum(m.size for m in files)
     done = 0
-    for m in MODELS:
+    for m in files:
         dest = d / m.name
         if dest.exists() and dest.stat().st_size == m.size:
             done += m.size
@@ -85,6 +98,21 @@ def download_models(progress: Optional[Callable[[float], None]] = None, root: Op
         part.replace(dest)
     if progress:
         progress(1.0)
+
+
+ALL_FILES = MODELS + (ENHANCER,)
+ALL_MB = round(sum(m.size for m in ALL_FILES) / 1e6)
+
+
+def user_options() -> dict:
+    """The Face Swap look the user chose (Upgrades page)."""
+    try:
+        from .config import Settings
+        s = Settings.load()
+        return {"high": bool(getattr(s, "swap_high_quality", True)),
+                "keep_mouth": bool(getattr(s, "swap_keep_mouth", False))}
+    except Exception:
+        return {"high": True, "keep_mouth": False}
 
 
 def five_points(lm: np.ndarray) -> np.ndarray:
@@ -131,6 +159,29 @@ class LocalSwapper:
         # the swap model's built-in face-code table (last stored weight), as InsightFace reads it
         self.emap = numpy_helper.to_array(onnx.load(str(d / "inswapper_128.onnx")).graph.initializer[-1])
         self.latent: Optional[np.ndarray] = None
+        self._d, self._opts, self._prov = d, opts, prov
+        self.enh = None
+        # quality options (see set_quality)
+        self.high = False          # sharper swap (4x detail) + face sharpener
+        self.keep_mouth = False    # show the real mouth (teeth, tongue) inside the new face
+        self.color = True          # match skin tone/light to the room
+
+    def set_quality(self, high: Optional[bool] = None, keep_mouth: Optional[bool] = None,
+                    color: Optional[bool] = None) -> None:
+        """high=True: swap at 256 detail ("pixel boost") and sharpen with GFPGAN (if downloaded)."""
+        if high is not None:
+            self.high = bool(high)
+            if self.high and self.enh is None and enhancer_ready(self._d):
+                import onnxruntime as ort
+                self.enh = ort.InferenceSession(str(self._d / ENHANCER.name), self._opts, providers=self._prov)
+        if keep_mouth is not None:
+            self.keep_mouth = bool(keep_mouth)
+        if color is not None:
+            self.color = bool(color)
+
+    @property
+    def sharpener_on(self) -> bool:
+        return self.high and self.enh is not None
 
     def set_source(self, rgb: np.ndarray, lm: np.ndarray) -> None:
         """Read the chosen face once (from the twin photo)."""
@@ -153,20 +204,100 @@ class LocalSwapper:
         """Same, given the five face points (eyes, nose, mouth corners) directly."""
         if self.latent is None:
             raise RuntimeError("No chosen face yet")
-        m = align_matrix(np.asarray(kps, np.float64), 128)
-        face = cv2.warpAffine(rgb, m, (128, 128), borderValue=0.0)
+        kps = np.asarray(kps, np.float64)
+        size = 256 if self.high else 128
+        m = align_matrix(kps, size)
+        crop = cv2.warpAffine(rgb, m, (size, size), borderMode=cv2.BORDER_REPLICATE)
+        if size == 128:
+            fake = self._swap128(crop)
+        else:                                  # "pixel boost": 4 interleaved 128 pictures -> 256 detail
+            fake = np.empty_like(crop)
+            for i in (0, 1):
+                for j in (0, 1):
+                    fake[i::2, j::2] = self._swap128(np.ascontiguousarray(crop[i::2, j::2]))
+        if self.color:
+            fake = color_match(fake, crop)
+        out = paste_aligned(rgb, fake, m, swap_mask(size, self.keep_mouth))
+        if self.sharpener_on:
+            out = self._sharpen(out, kps)
+        return out
+
+    def _swap128(self, face: np.ndarray) -> np.ndarray:
         blob = (face.astype(np.float32) / 255.0).transpose(2, 0, 1)[None]
         pred = self.swap.run(None, {"target": blob, "source": self.latent})[0][0]
-        fake = np.clip(pred.transpose(1, 2, 0) * 255.0, 0, 255).astype(np.uint8)
-        return paste_back(rgb, fake, m)
+        return np.clip(pred.transpose(1, 2, 0) * 255.0, 0, 255).astype(np.uint8)
+
+    def _sharpen(self, img: np.ndarray, kps: np.ndarray, strength: float = 0.8) -> np.ndarray:
+        """GFPGAN face sharpener: adds back eye, teeth and skin detail."""
+        m, _, _ = similarity(kps, FFHQ_512)
+        m = m.astype(np.float32)
+        crop = cv2.warpAffine(img, m, (512, 512), borderMode=cv2.BORDER_REFLECT_101)
+        blob = ((crop.astype(np.float32) / 127.5) - 1.0).transpose(2, 0, 1)[None]
+        pred = self.enh.run(None, {self.enh.get_inputs()[0].name: blob})[0][0]
+        sharp = np.clip((pred.transpose(1, 2, 0) + 1.0) * 127.5, 0, 255).astype(np.uint8)
+        if self.keep_mouth:      # keep the real mouth exactly as the swap step left it
+            hole = _mouth_hole(512, FFHQ_512)
+        else:
+            hole = None
+        return paste_aligned(img, sharp, m, box_mask(512, hole) * strength)
 
 
-def paste_back(img: np.ndarray, fake: np.ndarray, m: np.ndarray) -> np.ndarray:
-    """Blend the 128x128 swapped face back into the picture with a soft edge (InsightFace's method,
-    done only inside the face's box so it stays fast on a laptop)."""
+def _feather(mask: np.ndarray, sigma: float) -> np.ndarray:
+    k = int(sigma * 3) * 2 + 1
+    return cv2.GaussianBlur(mask, (k, k), sigma)
+
+
+def _mouth_hole(size: int, dst: np.ndarray) -> np.ndarray:
+    """Soft oval (1 = keep the real picture) around the mouth, from where the mouth corners sit."""
+    l, r = dst[3], dst[4]
+    c = (l + r) / 2 + np.array([0, 0.012 * size])
+    half_w = np.linalg.norm(r - l) * 0.62
+    hole = np.zeros((size, size), np.float32)
+    cv2.ellipse(hole, (int(c[0]), int(c[1])), (int(half_w), int(half_w * 0.62)), 0, 0, 360, 1.0, -1,
+                cv2.LINE_AA)
+    return _feather(hole, size * 0.025)
+
+
+def box_mask(size: int, hole: Optional[np.ndarray] = None, pad: float = 0.1, blur: float = 0.05) -> np.ndarray:
+    """Face area of an aligned face picture with soft edges (0..1). `hole` areas keep the real picture."""
+    m = np.zeros((size, size), np.float32)
+    p = int(size * pad)
+    m[p:size - p, p:size - p] = 1.0
+    m = _feather(m, size * blur)
+    if hole is not None:
+        m *= 1.0 - hole
+    return m
+
+
+def swap_mask(size: int, keep_mouth: bool = False) -> np.ndarray:
+    hole = None
+    if keep_mouth:
+        ratio, dx = size / 128.0, 8.0 * size / 128.0
+        dst = ARCFACE_DST * ratio
+        dst[:, 0] += dx
+        hole = _mouth_hole(size, dst)
+    return box_mask(size, hole)
+
+
+def color_match(fake: np.ndarray, real: np.ndarray) -> np.ndarray:
+    """Shift the new face's colour and brightness to match the real face's light (centre of the face)."""
+    s = fake.shape[0]
+    c = slice(int(s * 0.3), int(s * 0.75)), slice(int(s * 0.3), int(s * 0.7))
+    f = cv2.cvtColor(fake, cv2.COLOR_RGB2LAB).astype(np.float32)
+    r = cv2.cvtColor(real, cv2.COLOR_RGB2LAB).astype(np.float32)
+    shift = r[c].reshape(-1, 3).mean(0) - f[c].reshape(-1, 3).mean(0)
+    shift[0] *= 0.6                                   # light: mostly; keep some of the face's own tone
+    f += np.clip(shift, -25, 25)
+    return cv2.cvtColor(np.clip(f, 0, 255).astype(np.uint8), cv2.COLOR_LAB2RGB)
+
+
+def paste_aligned(img: np.ndarray, face: np.ndarray, m: np.ndarray, mask: np.ndarray) -> np.ndarray:
+    """Put an aligned face picture back into the picture, blended by `mask` (0..1, aligned space).
+    Done only inside the face's box so it stays fast on a laptop."""
     h, w = img.shape[:2]
+    size = face.shape[0]
     im = cv2.invertAffineTransform(m)
-    corners = np.array([[0, 0], [128, 0], [128, 128], [0, 128]], np.float32)
+    corners = np.array([[0, 0], [size, 0], [size, size], [0, size]], np.float32)
     pts = corners @ im[:, :2].T + im[:, 2]
     x0, y0 = np.floor(pts.min(0)).astype(int) - 2
     x1, y1 = np.ceil(pts.max(0)).astype(int) + 2
@@ -175,20 +306,15 @@ def paste_back(img: np.ndarray, fake: np.ndarray, m: np.ndarray) -> np.ndarray:
         return img.copy()
     im_roi = im.copy()
     im_roi[:, 2] -= (x0, y0)
-    size = (x1 - x0, y1 - y0)
-    fake_roi = cv2.warpAffine(fake, im_roi, size, borderValue=0.0)
-    mask = cv2.warpAffine(np.full((128, 128), 255, np.uint8), im_roi, size, borderValue=0)
-    mask[mask > 20] = 255
-    ys, xs = np.where(mask == 255)
-    if len(xs) == 0:
-        return img.copy()
-    msize = int(np.sqrt((ys.max() - ys.min()) * (xs.max() - xs.min())))
-    k = max(msize // 10, 10)
-    mask = cv2.erode(mask, np.ones((k, k), np.uint8), iterations=1)
-    k = max(msize // 20, 5)
-    mask = cv2.GaussianBlur(mask, (2 * k + 1, 2 * k + 1), 0)
+    roi_size = (x1 - x0, y1 - y0)
+    face_roi = cv2.warpAffine(face, im_roi, roi_size, flags=cv2.INTER_LINEAR, borderValue=0.0)
+    a = cv2.warpAffine(mask.astype(np.float32), im_roi, roi_size, borderValue=0.0)[..., None]
     out = img.copy()
-    roi = out[y0:y1, x0:x1]
-    a = mask.astype(np.float32)[..., None] / 255.0
-    out[y0:y1, x0:x1] = (a * fake_roi + (1 - a) * roi).astype(np.uint8)
+    roi = out[y0:y1, x0:x1].astype(np.float32)
+    out[y0:y1, x0:x1] = np.clip(a * face_roi + (1 - a) * roi + 0.5, 0, 255).astype(np.uint8)
     return out
+
+
+def paste_back(img: np.ndarray, fake: np.ndarray, m: np.ndarray) -> np.ndarray:
+    """Kept for older callers: blend a 128x128 swapped face back with soft edges."""
+    return paste_aligned(img, fake, m, swap_mask(fake.shape[0]))

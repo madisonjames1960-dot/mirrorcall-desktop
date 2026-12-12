@@ -77,7 +77,7 @@ class UpgradesPage(QWidget):
         self.local_lbl = label("")
         l4.addWidget(self.local_lbl)
         r4 = QHBoxLayout()
-        self.local_dl_btn = QPushButton(f"Download test files ({faceswap.DOWNLOAD_MB} MB)")
+        self.local_dl_btn = QPushButton(f"Download test files ({faceswap.ALL_MB} MB)")
         self.local_dl_btn.clicked.connect(self.download_local)
         self.local_speed_btn = QPushButton("Check speed on this laptop")
         self.local_speed_btn.clicked.connect(self.check_local_speed)
@@ -90,6 +90,20 @@ class UpgradesPage(QWidget):
         self.local_check.toggled.connect(self.local_toggled)
         l4.addWidget(self.local_check)
         lay.addWidget(g4)
+
+        # ---- Face Swap look (used by the laptop test and the cloud) ----
+        g5 = QGroupBox("Face Swap look")
+        l5 = QVBoxLayout(g5)
+        self.hq_check = QCheckBox("High quality - sharper eyes, teeth and skin (recommended; slower on a laptop)")
+        self.hq_check.setChecked(bool(getattr(st.settings, "swap_high_quality", True)))
+        self.hq_check.toggled.connect(self.look_changed)
+        self.mouth_check = QCheckBox("Show my real mouth inside the new face (teeth and tongue move naturally)")
+        self.mouth_check.setChecked(bool(getattr(st.settings, "swap_keep_mouth", False)))
+        self.mouth_check.toggled.connect(self.look_changed)
+        l5.addWidget(self.hq_check)
+        l5.addWidget(self.mouth_check)
+        l5.addWidget(label("Skin colour is matched to your room automatically. Changes apply to the next session."))
+        lay.addWidget(g5)
         self._dl = None            # (progress 0..1, error or None, done)
         self._speed = None         # (running, result text)
         self.local_timer = QTimer(self)
@@ -286,7 +300,10 @@ class UpgradesPage(QWidget):
             txt += "<br>" + (_c("Checking speed…", WARN) if self._speed[0] else self._speed[1])
         self.local_lbl.setText(txt)
         busy = bool(dl and not dl[2]) or bool(self._speed and self._speed[0])
-        self.local_dl_btn.setVisible(not ready)
+        full = faceswap.models_ready(files=faceswap.ALL_FILES)
+        self.local_dl_btn.setVisible(not full)
+        if ready and not full:
+            self.local_dl_btn.setText(f"Download the sharpener ({faceswap.ENHANCER_MB} MB) for High quality")
         self.local_dl_btn.setEnabled(not busy)
         usable = ready and not why
         self.local_speed_btn.setVisible(usable)
@@ -298,7 +315,8 @@ class UpgradesPage(QWidget):
 
         def work():
             try:
-                faceswap.download_models(progress=lambda f: self._dl.__setitem__(0, f))
+                faceswap.download_models(progress=lambda f: self._dl.__setitem__(0, f),
+                                         files=faceswap.ALL_FILES)
             except Exception as e:
                 self._dl[1] = f"Download failed: {e}. Check your internet and try again."
             self._dl[2] = True
@@ -323,6 +341,7 @@ class UpgradesPage(QWidget):
                 img = sample_face()
                 lm = tracking.detect_once(img)
                 sw = faceswap.LocalSwapper()
+                sw.set_quality(**faceswap.user_options())
                 sw.set_source(img, lm)
                 ms = []
                 for _ in range(3):
@@ -345,6 +364,11 @@ class UpgradesPage(QWidget):
             self.local_timer.stop()
             self.refresh()
             self.on_change()
+
+    def look_changed(self, *_):
+        self.st.settings.swap_high_quality = self.hq_check.isChecked()
+        self.st.settings.swap_keep_mouth = self.mouth_check.isChecked()
+        self.st.settings.save()
 
     def local_toggled(self, on: bool) -> None:
         self.st.settings.local_swap_test = bool(on)
@@ -447,6 +471,11 @@ class UpgradesPage(QWidget):
         self.timer.stop()
         gpu = "" if self._test_result.engine in ("cloud_face", "cloud_swap") else self.st.gpu_key
         upgrades.save_test(self.st.settings, self._test_result, gpu)
+        if getattr(self._test_result, "switched_to_fast", False):
+            self.st.settings.swap_high_quality = False
+            self.hq_check.blockSignals(True)
+            self.hq_check.setChecked(False)
+            self.hq_check.blockSignals(False)
         self.st.settings.save()
         self._testing = None
         self.refresh()

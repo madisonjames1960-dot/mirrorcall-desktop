@@ -169,7 +169,7 @@ def test_page_download_then_switch_on(monkeypatch, tmp_path):
     from mirrorcall.ui.upgradespage import UpgradesPage
     app = QApplication.instance() or QApplication([])
     state = {"ready": False}
-    monkeypatch.setattr(faceswap, "models_ready", lambda root=None: state["ready"])
+    monkeypatch.setattr(faceswap, "models_ready", lambda root=None, files=None: state["ready"])
 
     def fake_download(progress=None, **k):
         for f in (0.25, 0.5, 1.0):

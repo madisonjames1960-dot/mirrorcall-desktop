@@ -17,7 +17,7 @@ huggingface-cli download KwaiVGI/LivePortrait --local-dir LivePortrait/pretraine
 echo "== 4/5 Face Swap mode (personal use only: inswapper_128 is a non-commercial model) =="
 pip install -q onnxruntime-gpu "onnx==1.17.0"
 mkdir -p /workspace/models
-for f in inswapper_128.onnx arcface_w600k_r50.onnx; do
+for f in inswapper_128.onnx arcface_w600k_r50.onnx gfpgan_1.4.onnx; do
   [ -f /workspace/models/$f ] || wget -q -O /workspace/models/$f \
     https://github.com/facefusion/facefusion-assets/releases/download/models-3.0.0/$f
 done

@@ -136,7 +136,7 @@ class StubSwapRenderer:
     def prepare(self, source_rgb: np.ndarray, kps=None) -> None:
         self._src = cv2.resize(source_rgb, (64, 64), interpolation=cv2.INTER_AREA)
 
-    def render(self, frame_rgb: np.ndarray, reset: bool = False, kps=None) -> np.ndarray:
+    def render(self, frame_rgb: np.ndarray, reset: bool = False, kps=None, **options) -> np.ndarray:
         if self._src is None:
             raise RuntimeError("no source")
         out = frame_rgb.copy()
@@ -169,7 +169,8 @@ class SwapRenderer:
                     self.gpu = torch.cuda.get_device_name(0)
             except Exception:
                 pass
-        self.name = "Face swap (inswapper_128)"
+        self.sw.set_quality(high=True)
+        self.name = "Face swap (inswapper_128" + (" + GFPGAN sharpener)" if self.sw.sharpener_on else ")")
         self._lock = threading.Lock()
 
     def prepare(self, source_rgb: np.ndarray, kps=None) -> None:
@@ -178,10 +179,12 @@ class SwapRenderer:
         with self._lock:
             self.sw.set_source_kps(source_rgb, kps)
 
-    def render(self, frame_rgb: np.ndarray, reset: bool = False, kps=None) -> np.ndarray:
+    def render(self, frame_rgb: np.ndarray, reset: bool = False, kps=None, high: bool = True,
+               keep_mouth: bool = False) -> np.ndarray:
         if kps is None:
             return frame_rgb                         # no face in view: picture goes back unchanged
         with self._lock:
+            self.sw.set_quality(high=high, keep_mouth=keep_mouth)
             return self.sw.swap_face_kps(frame_rgb, kps)
 
 

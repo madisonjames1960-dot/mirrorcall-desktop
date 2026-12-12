@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
 import logging
 import os
@@ -195,7 +196,7 @@ class CloudFace:
                         loop = asyncio.get_running_loop()
                         if mode == "swap":
                             drv, kps = decode_swap(jpg)
-                            out = await loop.run_in_executor(None, renderer.render, drv, r, kps)
+                            out = await loop.run_in_executor(None, functools.partial(renderer.render, drv, r, kps, **opts))
                         else:
                             drv = decode_jpeg(jpg, sizes["drv"])
                             out = await loop.run_in_executor(None, renderer.render, drv, r)
@@ -227,6 +228,8 @@ class CloudFace:
                         out_size = int(np.clip(int(m.get("out_size", 384)), 128, 512))
                         quality = int(np.clip(int(m.get("quality", 80)), 50, 95))
                         mode = str(m.get("mode", "face"))
+                        o = m.get("options") if isinstance(m.get("options"), dict) else {}
+                        opts = {"high": bool(o.get("high", True)), "keep_mouth": bool(o.get("keep_mouth", False))}
                         try:
                             renderer = await self.renderer_for(mode)
                         except Exception as e:

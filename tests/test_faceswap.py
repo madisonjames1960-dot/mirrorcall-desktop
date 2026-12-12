@@ -164,12 +164,16 @@ HOPPER = Path(cv2.__file__).parents[1] / "matplotlib" / "mpl-data" / "sample_dat
 
 
 @pytest.mark.skipif(not (REAL_MODELS / "inswapper_128.onnx").exists(), reason="swap model files not here")
-def test_real_face_swap_through_cloud_server(face, tmp_path):
-    """App engine -> cloud server -> real inswapper (CPU here, GPU on the rented server) -> back to the app."""
+def test_real_face_swap_through_cloud_server(face, tmp_path, monkeypatch):
+    """App engine -> cloud server -> real inswapper (CPU here, GPU on the rented server) -> back to the app.
+    Fast quality here: High quality takes ~6 s per picture on this test machine's plain processor."""
+    from mirrorcall import faceswap as _fs
+    monkeypatch.setattr(_fs, "user_options", lambda: {"high": False, "keep_mouth": False})
     from cloudface.renderers import SwapRenderer
     from mirrorcall import faceswap, tracking
     from mirrorcall.engines import EngineParams
-    s = LiveServer(tmp_path, renderer=StubRenderer(), swap_renderer=SwapRenderer(models_dir=str(REAL_MODELS)))
+    rend = SwapRenderer(models_dir=str(REAL_MODELS))
+    s = LiveServer(tmp_path, renderer=StubRenderer(), swap_renderer=rend)
     try:
         cam = cv2.cvtColor(cv2.imread(str(HOPPER)), cv2.COLOR_BGR2RGB)     # "the webcam": a different person
         lt = tracking.detect_once(cam)
@@ -195,11 +199,88 @@ def test_real_face_swap_through_cloud_server(face, tmp_path):
         keep[max(0, y0 - 40):y1 + 40, max(0, x0 - 40):x1 + 40] = False
         assert diff[keep].mean() < 3                                       # body and background stay (JPEG only)
         # same result as the laptop swap code
-        sw = faceswap.LocalSwapper(REAL_MODELS)
+        sw = rend.sw                                                       # same loaded models, called directly
         sw.set_source(*face)
         local = sw.swap_face(cam, lt)
         assert np.abs(out[y0:y1, x0:x1].astype(int) - local[y0:y1, x0:x1].astype(int)).mean() < 12
         cv2.imwrite(str(tmp_path / "cloud_swap.jpg"), cv2.cvtColor(out, cv2.COLOR_RGB2BGR))
         cv2.imwrite("/home/claude/calltest/cloud_swap_real_result.jpg", cv2.cvtColor(out, cv2.COLOR_RGB2BGR))
+    finally:
+        s.stop()
+
+
+@pytest.mark.skipif(not (REAL_MODELS / "gfpgan_1.4.onnx").exists(), reason="sharpener model not here")
+def test_high_quality_is_sharper_and_options_reach_cloud(face, tmp_path):
+    """High quality (4x detail + GFPGAN sharpener) gives a sharper face than the basic swap;
+    the user's choices travel from the app to the cloud server."""
+    from cloudface.renderers import SwapRenderer
+    from mirrorcall import faceswap, tracking
+    cam = cv2.cvtColor(cv2.imread(str(HOPPER)), cv2.COLOR_BGR2RGB)
+    lt = tracking.detect_once(cam)
+    r = SwapRenderer(models_dir=str(REAL_MODELS))                      # one copy of the models for the whole test
+    sw = r.sw
+    sw.set_source(*face)
+    sw.set_quality(high=False, color=False)
+    basic = sw.swap_face(cam, lt)
+    sw.set_quality(high=True, color=True)
+    assert sw.sharpener_on
+    high = sw.swap_face(cam, lt)
+    x0, y0 = lt[:, :2].min(0).astype(int)
+    x1, y1 = lt[:, :2].max(0).astype(int)
+
+    def sharp(img):
+        g = cv2.cvtColor(img[y0:y1, x0:x1], cv2.COLOR_RGB2GRAY)
+        return cv2.Laplacian(g, cv2.CV_64F).var()
+    assert sharp(high) > 1.3 * sharp(basic), (sharp(high), sharp(basic))
+    # body and background still untouched
+    keep = np.ones(cam.shape[:2], bool)
+    keep[max(0, y0 - 60):y1 + 60, max(0, x0 - 60):x1 + 60] = False
+    assert np.abs(high.astype(int) - cam.astype(int)).mean(axis=2)[keep].mean() < 0.5
+    # real mouth option: the mouth area stays the webcam's
+    sw.set_quality(keep_mouth=True)
+    mouth = sw.swap_face(cam, lt)
+    k = faceswap.five_points(lt)
+    mx, my = ((k[3] + k[4]) / 2).astype(int)
+    a = np.abs(mouth[my - 4:my + 4, mx - 10:mx + 10].astype(int) - cam[my - 4:my + 4, mx - 10:mx + 10].astype(int)).mean()
+    b = np.abs(high[my - 4:my + 4, mx - 10:mx + 10].astype(int) - cam[my - 4:my + 4, mx - 10:mx + 10].astype(int)).mean()
+    assert a < 0.4 * b, (a, b)
+    # options reach the server's renderer
+    seen = []
+    assert "GFPGAN" in r.name
+    real_render = r.render
+    r.render = lambda *a, **kw: (seen.append(kw), real_render(*a, **kw))[1]
+    s = LiveServer(tmp_path, renderer=StubRenderer(), swap_renderer=r)
+    try:
+        c = cloud.CloudClient(s.url, s.code().token, mode="swap", options={"high": False, "keep_mouth": True})
+        from cloudface.protocol import pack_kps
+        assert c.ready.wait(10)
+        c.send_source(face[0], prefix=pack_kps(faceswap.five_points(face[1])))
+        assert c.source_ok.wait(20)
+        c.send_frame(cam, prefix=pack_kps(faceswap.five_points(lt)))
+        t0 = time.time()
+        while not seen and time.time() - t0 < 20:
+            time.sleep(0.2)
+        c.close()
+        assert seen and seen[0] == {"high": False, "keep_mouth": True}
+    finally:
+        s.stop()
+
+
+class SlowHighStub(StubSwapRenderer):
+    """A server where High quality is too slow (like a weak GPU) but Fast is fine."""
+    def render(self, frame_rgb, reset=False, kps=None, high=True, keep_mouth=False):
+        if high:
+            time.sleep(0.25)                                # ~4 pictures/s: too slow for a call
+        return super().render(frame_rgb, reset, kps)
+
+
+def test_too_slow_high_quality_switches_to_fast(monkeypatch, tmp_path):
+    from mirrorcall import faceswap as _fs
+    s = LiveServer(tmp_path, renderer=StubRenderer(), swap_renderer=SlowHighStub())
+    try:
+        monkeypatch.setattr(cloud, "load_code", lambda root=None: s.code())
+        monkeypatch.setattr(_fs, "user_options", lambda: {"high": True, "keep_mouth": False})
+        r = upgrades.test_cloud("swap", seconds=3.0)
+        assert r.ok and r.switched_to_fast and "Fast quality is used" in r.message, r.message
     finally:
         s.stop()

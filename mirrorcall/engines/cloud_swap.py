@@ -43,7 +43,8 @@ class CloudSwapEngine(TwinEngine):
     wants_camera = True      # gets the whole webcam picture every frame
     real_scene = True        # the output is your real room: no light matching
 
-    def __init__(self, quality: str = "medium", code=None, client_factory=None):
+    def __init__(self, quality: str = "medium", code=None, client_factory=None, options=None):
+        self.options = dict(options) if options is not None else faceswap.user_options()
         self.code = code or cloud.load_code()
         if self.code is None:
             raise EngineUnavailable("No cloud access code on this computer.")
@@ -71,7 +72,8 @@ class CloudSwapEngine(TwinEngine):
         photo = cv2.resize(rgb, (int(w * s), int(h * s)), interpolation=cv2.INTER_AREA) if s < 1 else rgb
         kps = faceswap.five_points(landmarks) * s          # where the chosen face is in the photo
         self.close()
-        self.client = self._client_factory(self.code.server, self.code.token, quality=SEND_QUALITY, mode="swap")
+        self.client = self._client_factory(self.code.server, self.code.token, quality=SEND_QUALITY, mode="swap",
+                                          options=self.options)
         if not self.client.ready.wait(CONNECT_WAIT_S) or self.client.dead:
             err = self.client.error or "The cloud server did not answer."
             self.close()

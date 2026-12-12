@@ -69,6 +69,8 @@ class LocalSwapEngine(TwinEngine):
             lm[:, :2] *= s
         try:
             self.sw = self._factory()
+            if hasattr(self.sw, "set_quality"):
+                self.sw.set_quality(**faceswap.user_options())
             self.sw.set_source(np.ascontiguousarray(rgb), lm)
         except FileNotFoundError as e:
             raise EngineUnavailable(str(e))

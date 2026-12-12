@@ -96,6 +96,7 @@ class EngineTest:
     ok: bool
     fps: float = 0.0
     message: str = ""
+    switched_to_fast: bool = False          # Face Swap: High quality was too slow, Fast is used
     when: float = field(default_factory=time.time)
 
     def to_dict(self) -> dict:
@@ -216,10 +217,23 @@ SWAP_MAX_DELAY_MS = 900.0
 
 
 def test_cloud_swap(code=None, seconds: float = 4.0, fps: int = 15, client_factory=None) -> EngineTest:
-    """Face Swap connection test: same as Cloud Face, with whole pictures."""
+    """Face Swap connection test: same as Cloud Face, with whole pictures. If High quality is too
+    slow on this server, it tries Fast quality and reports the switch (switched_to_fast)."""
+    from . import faceswap
     from .engines.cloud_swap import CloudSwapEngine
-    return test_cloud_face(code, seconds, fps, client_factory, engine_cls=CloudSwapEngine,
-                           pass_fps=SWAP_PASS_FPS, max_delay=SWAP_MAX_DELAY_MS)
+    opts = faceswap.user_options()
+
+    def run(o):
+        return test_cloud_face(code, seconds, fps, client_factory, engine_cls=CloudSwapEngine,
+                               pass_fps=SWAP_PASS_FPS, max_delay=SWAP_MAX_DELAY_MS, engine_kwargs={"options": o})
+    r = run(opts)
+    if not r.ok and opts.get("high") and r.fps > 0:          # connected, but too slow at High quality
+        r2 = run({**opts, "high": False})
+        if r2.ok:
+            r2.switched_to_fast = True
+            r2.message = "High quality was too slow on this server, so Fast quality is used. " + r2.message
+            return r2
+    return r
 
 
 def test_cloud(mode: str, code=None, seconds: float = 4.0) -> EngineTest:
@@ -227,7 +241,8 @@ def test_cloud(mode: str, code=None, seconds: float = 4.0) -> EngineTest:
 
 
 def test_cloud_face(code=None, seconds: float = 4.0, fps: int = 20, client_factory=None,
-                    engine_cls=None, pass_fps: float = None, max_delay: float = None) -> EngineTest:
+                    engine_cls=None, pass_fps: float = None, max_delay: float = None,
+                    engine_kwargs: Optional[dict] = None) -> EngineTest:
     """Connect with the access code, animate the sample face for a few seconds, measure it."""
     from .benchmark import driver_frames, sample_face
     from . import tracking
@@ -238,7 +253,7 @@ def test_cloud_face(code=None, seconds: float = 4.0, fps: int = 20, client_facto
     max_delay = CLOUD_MAX_DELAY_MS if max_delay is None else max_delay
     name = engine_cls.name
     try:
-        eng = engine_cls(code=code, client_factory=client_factory)
+        eng = engine_cls(code=code, client_factory=client_factory, **(engine_kwargs or {}))
         img = sample_face()
         ref = tracking.detect_once(img)
         tracker = tracking.FaceTracker()

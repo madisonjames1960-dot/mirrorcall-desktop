@@ -22,6 +22,8 @@ class Settings:
     upgrade_contact: str = "+2348144688722"   # WhatsApp for Cloud upgrade requests
     show_pro_upgrade: bool = False
     cloud_mode: str = "face"                  # face = photo comes alive | swap = your body, new face
+    swap_high_quality: bool = True            # Face Swap: sharper swap + face sharpener
+    swap_keep_mouth: bool = False             # Face Swap: show my real mouth (teeth, tongue)
     local_swap_test: bool = False             # free, slow Face Swap preview on this laptop (no cloud)            # local Pro option (own NVIDIA card) - off: Cloud only
     active_profile: Optional[str] = None
     expression_gain: float = 1.0              # 0.5 .. 1.5
