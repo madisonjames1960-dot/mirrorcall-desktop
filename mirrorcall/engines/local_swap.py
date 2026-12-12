@@ -52,10 +52,9 @@ class LocalSwapEngine(TwinEngine):
     @classmethod
     def availability(cls) -> Optional[str]:
         try:
-            import onnx  # noqa: F401
             import onnxruntime  # noqa: F401
         except Exception:
-            return "The Face Swap test needs the onnxruntime and onnx packages (run install.bat again)."
+            return "The Face Swap test needs the onnxruntime package (run install.bat again)."
         if not faceswap.models_ready():
             return "Download the Face Swap test files first (Upgrades page)."
         return None

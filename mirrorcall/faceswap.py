@@ -138,13 +138,82 @@ def align_matrix(kps: np.ndarray, size: int) -> np.ndarray:
     return m.astype(np.float32)
 
 
+# ---------- read the swap model's face-code table without the onnx package ----------
+def _varint(buf, i):
+    shift = result = 0
+    while True:
+        b = buf[i]
+        i += 1
+        result |= (b & 0x7F) << shift
+        if b < 0x80:
+            return result, i
+        shift += 7
+
+
+def _fields(buf, start=0, end=None):
+    """Walk protobuf fields: yields (field number, wire type, value or (start, end) for bytes)."""
+    i, end = start, len(buf) if end is None else end
+    while i < end:
+        key, i = _varint(buf, i)
+        num, wt = key >> 3, key & 7
+        if wt == 0:
+            v, i = _varint(buf, i)
+            yield num, wt, v
+        elif wt == 2:
+            n, i = _varint(buf, i)
+            yield num, wt, (i, i + n)
+            i += n
+        elif wt == 1:
+            yield num, wt, None
+            i += 8
+        elif wt == 5:
+            yield num, wt, None
+            i += 4
+        else:
+            raise ValueError("unsupported model file layout")
+
+
+def read_emap(model_path) -> np.ndarray:
+    """The last stored weight of inswapper_128.onnx (its face-code table), as InsightFace reads it.
+    ONNX files are protobuf: ModelProto.graph (7) -> GraphProto.initializer (5) -> TensorProto."""
+    buf = memoryview(Path(model_path).read_bytes())
+    graph = next(v for n, w, v in _fields(buf) if n == 7 and w == 2)
+    last = None
+    for n, w, v in _fields(buf, *graph):
+        if n == 5 and w == 2:
+            last = v
+    if last is None:
+        raise ValueError("no stored weights found in the swap model")
+    dims, dtype, raw, floats = [], None, None, None
+    for n, w, v in _fields(buf, *last):
+        if n == 1:
+            if w == 0:
+                dims.append(v)
+            else:                                  # packed dims
+                j, e = v
+                while j < e:
+                    d, j = _varint(buf, j)
+                    dims.append(d)
+        elif n == 2 and w == 0:
+            dtype = v
+        elif n == 9 and w == 2:
+            raw = v
+        elif n == 4 and w == 2:
+            floats = v
+    if dtype not in (None, 1):                      # 1 = float32
+        raise ValueError(f"unexpected weight type {dtype}")
+    data = raw or floats
+    if data is None:
+        raise ValueError("the swap model's weight table is empty")
+    arr = np.frombuffer(buf[data[0]:data[1]], dtype="<f4").copy()
+    return arr.reshape(dims) if dims else arr
+
+
 class LocalSwapper:
     """Swaps one chosen face onto the face in each picture. Pictures are RGB uint8."""
 
     def __init__(self, root: Optional[Path] = None, threads: int = 0, providers=None):
-        import onnx
         import onnxruntime as ort
-        from onnx import numpy_helper
         d = root or models_dir()
         if not models_ready(d):
             raise FileNotFoundError("Face Swap test files are not downloaded yet.")
@@ -157,7 +226,7 @@ class LocalSwapper:
         self.swap = ort.InferenceSession(str(d / "inswapper_128.onnx"), opts, providers=prov)
         self.arc = ort.InferenceSession(str(d / "arcface_w600k_r50.onnx"), opts, providers=prov)
         # the swap model's built-in face-code table (last stored weight), as InsightFace reads it
-        self.emap = numpy_helper.to_array(onnx.load(str(d / "inswapper_128.onnx")).graph.initializer[-1])
+        self.emap = read_emap(d / "inswapper_128.onnx")
         self.latent: Optional[np.ndarray] = None
         self._d, self._opts, self._prov = d, opts, prov
         self.enh = None

@@ -16,7 +16,7 @@ a = Analysis(
         "mediapipe.python.solutions.face_mesh_connections",
         "scipy.spatial._qhull", "scipy.signal",
         "sounddevice", "_sounddevice_data",
-        "onnxruntime", "onnx", "onnx.numpy_helper",          # free Face Swap test on the laptop
+        "onnxruntime",                                        # Face Swap on the laptop
     ],
     excludes=["tkinter", "jax", "jaxlib", "PySide6.QtWebEngineCore",
               "PySide6.QtWebEngineWidgets", "PySide6.Qt3DCore", "PySide6.QtQuick", "PySide6.QtQml"],
