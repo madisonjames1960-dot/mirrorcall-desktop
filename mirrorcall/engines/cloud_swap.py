@@ -16,7 +16,8 @@ from typing import Optional
 import cv2
 import numpy as np
 
-from .. import cloud
+from .. import cloud, faceswap
+from cloudface.protocol import pack_kps
 from .base import EngineParams, EngineUnavailable, TwinEngine
 
 SEND_WIDTH = 640          # webcam picture sent to the cloud (keeps its shape); enough for a call
@@ -68,13 +69,14 @@ class CloudSwapEngine(TwinEngine):
         h, w = rgb.shape[:2]
         s = min(1.0, MAX_PHOTO / max(h, w))
         photo = cv2.resize(rgb, (int(w * s), int(h * s)), interpolation=cv2.INTER_AREA) if s < 1 else rgb
+        kps = faceswap.five_points(landmarks) * s          # where the chosen face is in the photo
         self.close()
         self.client = self._client_factory(self.code.server, self.code.token, quality=SEND_QUALITY, mode="swap")
         if not self.client.ready.wait(CONNECT_WAIT_S) or self.client.dead:
             err = self.client.error or "The cloud server did not answer."
             self.close()
             raise EngineUnavailable(err)
-        self.client.send_source(np.ascontiguousarray(photo))
+        self.client.send_source(np.ascontiguousarray(photo), prefix=pack_kps(kps))
         if not self.client.source_ok.wait(CONNECT_WAIT_S) or self.client.dead:
             err = self.client.error or "The cloud server could not find a face in this photo."
             self.close()
@@ -88,12 +90,15 @@ class CloudSwapEngine(TwinEngine):
     # ---------- per frame ----------
     def feed_camera(self, rgb: np.ndarray, landmarks: Optional[np.ndarray]) -> None:
         c = self.client
-        if c is None or c.dead:
-            return
+        if c is None or c.dead or landmarks is None:
+            return                                          # no face in view: keep the last swapped picture
         h, w = rgb.shape[:2]
+        k = 1.0
         if w > SEND_WIDTH:
-            rgb = cv2.resize(rgb, (SEND_WIDTH, int(h * SEND_WIDTH / w)), interpolation=cv2.INTER_AREA)
-        if c.send_frame(np.ascontiguousarray(rgb)) and self._sending_since is None:
+            k = SEND_WIDTH / w
+            rgb = cv2.resize(rgb, (SEND_WIDTH, int(h * k)), interpolation=cv2.INTER_AREA)
+        kps = faceswap.five_points(landmarks) * k
+        if c.send_frame(np.ascontiguousarray(rgb), prefix=pack_kps(kps)) and self._sending_since is None:
             self._sending_since = time.perf_counter()
 
     def render(self, driver_landmarks: Optional[np.ndarray], params: EngineParams) -> np.ndarray:

@@ -47,6 +47,20 @@ def decode_jpeg(data: bytes, size) -> np.ndarray:
     return cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
 
 
+def decode_swap(data: bytes):
+    """Face Swap message body: five face points + JPEG. Returns (rgb, points), points scaled to the image."""
+    kps, jpg = P.unpack_kps(data)
+    img = cv2.imdecode(np.frombuffer(jpg, np.uint8), cv2.IMREAD_COLOR)
+    if img is None:
+        raise ValueError("bad image")
+    h, w = img.shape[:2]
+    k = MAX_SWAP_SIDE / max(h, w)
+    if k < 1:
+        img = cv2.resize(img, (int(w * k), int(h * k)), interpolation=cv2.INTER_AREA)
+        kps = kps * k
+    return cv2.cvtColor(img, cv2.COLOR_BGR2RGB), kps
+
+
 def encode_jpeg(rgb: np.ndarray, size, quality: int) -> bytes:
     if size is not None and rgb.shape[0] != size:
         rgb = cv2.resize(rgb, (size, size), interpolation=cv2.INTER_AREA)
@@ -176,10 +190,15 @@ class CloudFace:
                     continue
                 fid, jpg = item
                 try:
-                    drv = decode_jpeg(jpg, sizes["drv"])
                     async with self._gpu_lock:
                         r, reset["flag"] = reset["flag"], False
-                        out = await asyncio.get_running_loop().run_in_executor(None, renderer.render, drv, r)
+                        loop = asyncio.get_running_loop()
+                        if mode == "swap":
+                            drv, kps = decode_swap(jpg)
+                            out = await loop.run_in_executor(None, renderer.render, drv, r, kps)
+                        else:
+                            drv = decode_jpeg(jpg, sizes["drv"])
+                            out = await loop.run_in_executor(None, renderer.render, drv, r)
                     await ws.send_bytes(P.pack(b"F", fid, encode_jpeg(out, out_size if mode == "face" else None, quality)))
                 except Exception as e:
                     log.warning("frame failed: %s", e)
@@ -228,9 +247,14 @@ class CloudFace:
                     kind = msg.data[:1]
                     if kind == b"S" and renderer is not None:
                         try:
-                            src = decode_jpeg(msg.data[1:], sizes["src"])
                             async with self._gpu_lock:
-                                await asyncio.get_running_loop().run_in_executor(None, renderer.prepare, src)
+                                loop = asyncio.get_running_loop()
+                                if mode == "swap":
+                                    src, kps = decode_swap(msg.data[1:])
+                                    await loop.run_in_executor(None, renderer.prepare, src, kps)
+                                else:
+                                    src = decode_jpeg(msg.data[1:], sizes["src"])
+                                    await loop.run_in_executor(None, renderer.prepare, src)
                             reset["flag"] = True
                             source_ready = True
                             await ws.send_json({"type": "source_ok"})

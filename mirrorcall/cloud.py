@@ -164,13 +164,13 @@ class CloudClient:
         return self.error is not None
 
     # ----- calls from the app thread -----
-    def send_source(self, rgb512: np.ndarray) -> None:
-        self._submit(b"S" + jpeg(rgb512, 92))
+    def send_source(self, rgb512: np.ndarray, prefix: bytes = b"") -> None:
+        self._submit(b"S" + prefix + jpeg(rgb512, 92))
 
     def reset(self) -> None:
         self._submit(json.dumps({"type": "reset"}))
 
-    def send_frame(self, rgb256: np.ndarray) -> bool:
+    def send_frame(self, rgb256: np.ndarray, prefix: bytes = b"") -> bool:
         if self.dead or not self.source_ok.is_set():
             return False
         now = time.perf_counter()
@@ -183,7 +183,7 @@ class CloudClient:
             self._next_id += 1
             self._sent[fid] = now
         from cloudface.protocol import pack
-        self._submit(pack(b"D", fid, jpeg(rgb256, 75)))
+        self._submit(pack(b"D", fid, prefix + jpeg(rgb256, self.quality if prefix else 75)))
         return True
 
     def latest(self):

@@ -49,9 +49,10 @@ def test_live_call_in_face_swap_mode(face, monkeypatch, swap_server):
     img = face[0]
     k = 640 / img.shape[1] if img.shape[1] > 640 else 1.0
     assert last.shape[:2] == (int(img.shape[0] * k), int(img.shape[1] * k))
-    # and it carries the chosen face (the stand-in stamps it in the middle)
-    h, w = last.shape[:2]
-    patch = last[h // 2 - 32:h // 2 + 32, w // 2 - 32:w // 2 + 32].astype(int)
+    # and it carries the chosen face (the stand-in stamps it on the nose point the app sent)
+    from mirrorcall.faceswap import five_points
+    cx, cy = (five_points(face[1])[2] * k).astype(int)
+    patch = last[cy - 32:cy + 32, cx - 32:cx + 32].astype(int)
     src = cv2.resize(cv2.resize(img, (int(img.shape[1] * min(1, 720 / max(img.shape[:2]))),
                                       int(img.shape[0] * min(1, 720 / max(img.shape[:2]))))), (64, 64),
                      interpolation=cv2.INTER_AREA).astype(int)
@@ -152,3 +153,53 @@ def _wait(page, app):
         if page._testing is None:
             return
         time.sleep(0.05)
+
+
+# ---------- the REAL swap through the real cloud server (runs where the model files are present) ----------
+import os
+from pathlib import Path
+
+REAL_MODELS = Path(os.environ.get("MIRRORCALL_TEST_MODELS", "/home/claude/models"))
+HOPPER = Path(cv2.__file__).parents[1] / "matplotlib" / "mpl-data" / "sample_data" / "grace_hopper.jpg"
+
+
+@pytest.mark.skipif(not (REAL_MODELS / "inswapper_128.onnx").exists(), reason="swap model files not here")
+def test_real_face_swap_through_cloud_server(face, tmp_path):
+    """App engine -> cloud server -> real inswapper (CPU here, GPU on the rented server) -> back to the app."""
+    from cloudface.renderers import SwapRenderer
+    from mirrorcall import faceswap, tracking
+    from mirrorcall.engines import EngineParams
+    s = LiveServer(tmp_path, renderer=StubRenderer(), swap_renderer=SwapRenderer(models_dir=str(REAL_MODELS)))
+    try:
+        cam = cv2.cvtColor(cv2.imread(str(HOPPER)), cv2.COLOR_BGR2RGB)     # "the webcam": a different person
+        lt = tracking.detect_once(cam)
+        eng = CloudSwapEngine(code=s.code())
+        eng.load_reference(*face)                                          # the chosen face
+        t0 = time.time()
+        out = None
+        while time.time() - t0 < 30:
+            eng.feed_camera(cam, lt)
+            out = eng.render(lt, EngineParams())
+            if eng.stats["frames"] >= 2:
+                break
+            time.sleep(0.3)
+        got = eng.stats["frames"]
+        eng.close()
+        assert got >= 2, "no swapped picture came back"
+        assert out.shape == cam.shape                                      # whole picture, body kept
+        x0, y0 = lt[:, :2].min(0).astype(int)
+        x1, y1 = lt[:, :2].max(0).astype(int)
+        diff = np.abs(out.astype(int) - cam.astype(int)).mean(axis=2)
+        assert diff[y0:y1, x0:x1].mean() > 6                               # the face was really swapped
+        keep = np.ones_like(diff, bool)
+        keep[max(0, y0 - 40):y1 + 40, max(0, x0 - 40):x1 + 40] = False
+        assert diff[keep].mean() < 3                                       # body and background stay (JPEG only)
+        # same result as the laptop swap code
+        sw = faceswap.LocalSwapper(REAL_MODELS)
+        sw.set_source(*face)
+        local = sw.swap_face(cam, lt)
+        assert np.abs(out[y0:y1, x0:x1].astype(int) - local[y0:y1, x0:x1].astype(int)).mean() < 12
+        cv2.imwrite(str(tmp_path / "cloud_swap.jpg"), cv2.cvtColor(out, cv2.COLOR_RGB2BGR))
+        cv2.imwrite("/home/claude/calltest/cloud_swap_real_result.jpg", cv2.cvtColor(out, cv2.COLOR_RGB2BGR))
+    finally:
+        s.stop()

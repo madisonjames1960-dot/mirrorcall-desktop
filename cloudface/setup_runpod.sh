@@ -15,15 +15,15 @@ echo "== 3/5 AI model files for Twin mode (about 500 MB) =="
 huggingface-cli download KwaiVGI/LivePortrait --local-dir LivePortrait/pretrained_weights \
   --include "liveportrait/base_models/*" "liveportrait/retargeting_models/*"
 echo "== 4/5 Face Swap mode (personal use only: inswapper_128 is a non-commercial model) =="
-pip install -q insightface==0.7.3 onnxruntime-gpu
+pip install -q onnxruntime-gpu "onnx==1.17.0"
 mkdir -p /workspace/models
-if [ ! -f /workspace/models/inswapper_128_fp16.onnx ]; then
-  wget -q -O /workspace/models/inswapper_128_fp16.onnx \
-    https://huggingface.co/hacksider/deep-live-cam/resolve/main/inswapper_128_fp16.onnx
-fi
+for f in inswapper_128.onnx arcface_w600k_r50.onnx; do
+  [ -f /workspace/models/$f ] || wget -q -O /workspace/models/$f \
+    https://github.com/facefusion/facefusion-assets/releases/download/models-3.0.0/$f
+done
 echo "== 5/5 Quick check on the GPU =="
 cd /workspace/MirrorCall
 python -c "from cloudface.renderers import LivePortraitRenderer; r=LivePortraitRenderer('/workspace/LivePortrait'); print('Twin mode GPU:', r.gpu)"
-python -c "from cloudface.renderers import SwapRenderer; r=SwapRenderer(); print('Face Swap mode:', r.gpu)"
+python -c "from cloudface.renderers import SwapRenderer; r=SwapRenderer(); print('Face Swap mode on:', r.gpu, r.sw.providers)"
 echo
 echo "Setup done. Start the server with:  bash /workspace/MirrorCall/cloudface/start.sh"

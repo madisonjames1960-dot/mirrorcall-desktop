@@ -113,7 +113,7 @@ def align_matrix(kps: np.ndarray, size: int) -> np.ndarray:
 class LocalSwapper:
     """Swaps one chosen face onto the face in each picture. Pictures are RGB uint8."""
 
-    def __init__(self, root: Optional[Path] = None, threads: int = 0):
+    def __init__(self, root: Optional[Path] = None, threads: int = 0, providers=None):
         import onnx
         import onnxruntime as ort
         from onnx import numpy_helper
@@ -123,7 +123,9 @@ class LocalSwapper:
         opts = ort.SessionOptions()
         if threads:
             opts.intra_op_num_threads = threads
-        prov = ["CPUExecutionProvider"]
+        avail = ort.get_available_providers()
+        prov = [p for p in (providers or ["CPUExecutionProvider"]) if p in avail] or ["CPUExecutionProvider"]
+        self.providers = prov
         self.swap = ort.InferenceSession(str(d / "inswapper_128.onnx"), opts, providers=prov)
         self.arc = ort.InferenceSession(str(d / "arcface_w600k_r50.onnx"), opts, providers=prov)
         # the swap model's built-in face-code table (last stored weight), as InsightFace reads it
@@ -132,7 +134,10 @@ class LocalSwapper:
 
     def set_source(self, rgb: np.ndarray, lm: np.ndarray) -> None:
         """Read the chosen face once (from the twin photo)."""
-        m = align_matrix(five_points(lm), 112)
+        self.set_source_kps(rgb, five_points(lm))
+
+    def set_source_kps(self, rgb: np.ndarray, kps: np.ndarray) -> None:
+        m = align_matrix(np.asarray(kps, np.float64), 112)
         face = cv2.warpAffine(rgb, m, (112, 112), borderValue=0.0)
         blob = ((face.astype(np.float32) - 127.5) / 127.5).transpose(2, 0, 1)[None]
         emb = self.arc.run(None, {self.arc.get_inputs()[0].name: blob})[0][0]
@@ -142,9 +147,13 @@ class LocalSwapper:
 
     def swap_face(self, rgb: np.ndarray, lm: np.ndarray) -> np.ndarray:
         """Return a copy of `rgb` with the chosen face drawn over the face at `lm`."""
+        return self.swap_face_kps(rgb, five_points(lm))
+
+    def swap_face_kps(self, rgb: np.ndarray, kps: np.ndarray) -> np.ndarray:
+        """Same, given the five face points (eyes, nose, mouth corners) directly."""
         if self.latent is None:
             raise RuntimeError("No chosen face yet")
-        m = align_matrix(five_points(lm), 128)
+        m = align_matrix(np.asarray(kps, np.float64), 128)
         face = cv2.warpAffine(rgb, m, (128, 128), borderValue=0.0)
         blob = (face.astype(np.float32) / 255.0).transpose(2, 0, 1)[None]
         pred = self.swap.run(None, {"target": blob, "source": self.latent})[0][0]

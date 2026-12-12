@@ -25,3 +25,18 @@ def pack(kind: bytes, frame_id: int, data: bytes) -> bytes:
 
 def unpack(msg: bytes):
     return msg[:1], struct.unpack(">I", msg[1:5])[0], msg[5:]
+
+
+# Face Swap mode: the app sends MediaPipe's five face points with each picture, so the server needs
+# no face detector of its own:  b"S" + 40 bytes + JPEG   and   b"D" + frame_id + 40 bytes + JPEG
+KPS_BYTES = 40
+
+
+def pack_kps(kps) -> bytes:
+    import numpy as np
+    return np.asarray(kps, "<f4").reshape(5, 2).tobytes()
+
+
+def unpack_kps(data: bytes):
+    import numpy as np
+    return np.frombuffer(data[:KPS_BYTES], "<f4").reshape(5, 2).astype(np.float64), data[KPS_BYTES:]
