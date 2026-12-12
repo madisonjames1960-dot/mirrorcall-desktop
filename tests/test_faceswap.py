@@ -309,7 +309,7 @@ def test_too_slow_high_quality_switches_to_fast(monkeypatch, tmp_path):
 
 def test_face_swap_only_app(swap_server, monkeypatch, tmp_path):
     """The app as shipped: only Face Swap. Twin choices hidden; nothing starts until Face Swap is set up;
-    after the cloud test passes, calls use Cloud Face Swap with the chosen outfit."""
+    after the cloud test passes, calls use Cloud Face Swap."""
     from PySide6.QtWidgets import QApplication
     from mirrorcall.ui.state import AppState
     from mirrorcall.ui.upgradespage import UpgradesPage
@@ -341,13 +341,14 @@ def test_face_swap_only_app(swap_server, monkeypatch, tmp_path):
         page.close()
     studio = StudioPage(st, lambda: None)
     try:
-        assert studio.outfit_box.count() == 1 + 7
-        studio.outfit_box.setCurrentIndex(studio._outfit_keys.index("suit"))
-        assert st.settings.outfit == "suit" and studio.outfit_preview.pixmap() is not None
+        assert not hasattr(studio, "outfit_box")          # no outfits: your real clothes stay
+        studio.skin_box.setChecked(False)
+        assert st.settings.skin_match is False
+        studio.skin_box.setChecked(True)
+        assert st.settings.skin_match is True
         assert not studio._side_note.isVisible()
     finally:
         studio.close()
-    st.settings.outfit = ""
     (st.settings.extra or {}).pop("engine_tests", None)      # leave no saved cloud state for other tests
     st.settings.save()
     cloud.forget_code()
@@ -359,22 +360,51 @@ def codes_make(server):
     return codes.make_code(SECRET, server.url, "Acme Ltd", 10, 30)
 
 
-def test_outfit_and_skin_in_live_call(monkeypatch, tmp_path):
-    """Live pipeline with Face Swap + outfit: the orange spacesuit becomes the chosen suit, the face stays."""
+def _with_hand(img, lm):
+    """The sample photo with her neck showing (a patch of her real skin over the black collar)."""
+    out = img.copy()
+    c = ((lm[50, :2] + lm[280, :2]) / 2).astype(int)            # between the cheeks
+    patch = img[c[1] - 8:c[1] + 8, c[0] - 8:c[0] + 8]
+    patch = cv2.resize(patch, (50, 36), interpolation=cv2.INTER_CUBIC)
+    chin = lm[152, :2].astype(int)
+    out[chin[1] + 6:chin[1] + 42, chin[0] - 25:chin[0] + 25] = patch
+    return out
+
+
+class ToneSwapStub(StubSwapRenderer):
+    """Stand-in swap: gives the face (around the 5 points) a clearly different skin tone, like a real swap
+    to a reference face with another complexion would."""
+    def render(self, frame_rgb, reset=False, kps=None, **options):
+        out = frame_rgb.copy()
+        if kps is None:
+            return out
+        k = np.asarray(kps)
+        c = k.mean(0)
+        r = np.linalg.norm(k[0] - k[1])
+        m = np.zeros(out.shape[:2], np.uint8)
+        cv2.ellipse(m, (int(c[0]), int(c[1])), (int(r * 1.15), int(r * 1.45)), 0, 0, 360, 1, -1)
+        lab = cv2.cvtColor(out, cv2.COLOR_RGB2LAB).astype(np.float32)
+        lab[m > 0] += (-45, 14, 18)
+        return cv2.cvtColor(np.clip(lab, 0, 255).astype(np.uint8), cv2.COLOR_LAB2RGB)
+
+
+def test_skin_matches_the_swapped_face_in_live_call(monkeypatch, tmp_path):
+    """Live pipeline: the neck takes the swapped face's skin tone; the clothes stay exactly as filmed."""
     from mirrorcall.benchmark import sample_face
     from mirrorcall import tracking
     img = sample_face()
     lm = tracking.detect_once(img)
-    s = LiveServer(tmp_path, renderer=StubRenderer(), swap_renderer=StubSwapRenderer())
+    cam = _with_hand(img, lm)
+    s = LiveServer(tmp_path, renderer=StubRenderer(), swap_renderer=ToneSwapStub())
     try:
         from mirrorcall.pipeline import Pipeline, PipelineConfig
-        from test_pipeline_ui import FakeCamera
         monkeypatch.setattr(cloud, "load_code", lambda root=None: s.code())
         cfg = PipelineConfig(fps=20, virtual_camera=False, quality="medium")
-        cfg.outfit, cfg.skin_match = "suit", True
-        class Still:                                # a still camera, so raw and styled pictures line up
+        cfg.skin_match = True
+
+        class Still:
             def read(self):
-                return True, cv2.cvtColor(img, cv2.COLOR_RGB2BGR)
+                return True, cv2.cvtColor(cam, cv2.COLOR_RGB2BGR)
 
             def release(self):
                 pass
@@ -383,24 +413,53 @@ def test_outfit_and_skin_in_live_call(monkeypatch, tmp_path):
         time.sleep(5)
         st = p.stats
         styled = p._body.result() if p._body else None
-        raw = p._body_in                           # the Face Swap picture before outfit/skin
+        raw = p._body_in
         done = p._body.done if p._body else 0
         p.stop()
         assert st.error is None and st.engine == "cloud_swap", (st.error, st.notice)
         assert styled is not None and done > 5
-        chest = styled[300:420, 120:300].reshape(-1, 3).mean(0)
-        before = img[300:420, 120:300].reshape(-1, 3).mean(0)
-        assert before[0] > before[2] + 60          # orange spacesuit ...
-        assert abs(chest[0] - chest[2]) < 25 and chest.mean() < 110   # ... is now a dark grey suit
-        fy0, fy1 = int(lm[:, 1].min()), int(lm[:, 1].max())
-        fx0, fx1 = int(lm[:, 0].min()), int(lm[:, 0].max())
-        from mirrorcall.body import FACE_OVAL
-        oval = lm[FACE_OVAL, :2]
-        c = oval.mean(0)
-        m = np.zeros(img.shape[:2], np.uint8)
-        cv2.fillPoly(m, [(c + (oval - c) * 0.9).astype(np.int32)], 1)
-        face_diff = np.abs(styled.astype(int) - raw.astype(int)).sum(2)[m > 0].mean() / 3
-        assert face_diff < 6, face_diff            # the face is left exactly as Face Swap made it
+
+        def lab_of(x, ys, xs):
+            return cv2.cvtColor(np.ascontiguousarray(x[ys, xs]), cv2.COLOR_RGB2LAB).reshape(-1, 3).astype(np.float32).mean(0)
+        cheek = lm[50, :2].astype(int)
+        face_tone = lab_of(raw, slice(cheek[1] - 5, cheek[1] + 5), slice(cheek[0] - 5, cheek[0] + 5))
+        chin = lm[152, :2].astype(int)
+        neck = (slice(chin[1] + 14, chin[1] + 36), slice(chin[0] - 18, chin[0] + 18))
+        before, after = lab_of(raw, *neck), lab_of(styled, *neck)
+        for ch in (1, 2):                      # skin colour channels moved toward the swapped face
+            assert abs(after[ch] - face_tone[ch]) < abs(before[ch] - face_tone[ch]) - 4, (before, after, face_tone)
+        assert abs(after[0] - face_tone[0]) < abs(before[0] - face_tone[0])      # and brightness, partly
+        suit = (slice(420, 500), slice(60, 140))
+        assert np.abs(styled[suit].astype(int) - raw[suit].astype(int)).mean() < 2
     finally:
         s.stop()
 
+
+def test_skin_step_never_touches_face_or_clothes():
+    """Direct check on one picture: only the neck/arms/hands skin changes - face and clothes stay exact."""
+    from mirrorcall.benchmark import sample_face
+    from mirrorcall import tracking, body
+    img = sample_face()
+    lm = tracking.detect_once(img)
+    cam = _with_hand(img, lm)
+    lab = cv2.cvtColor(img, cv2.COLOR_RGB2LAB).astype(np.float32)
+    lab[..., 0] -= 45
+    lab[..., 1] += 14
+    lab[..., 2] += 18
+    ref = cv2.cvtColor(np.clip(lab, 0, 255).astype(np.uint8), cv2.COLOR_LAB2RGB)
+    st = body.BodyStyler(reference=(ref, lm))
+    try:
+        st.learn_real_skin(cam, lm)
+        for _ in range(3):
+            out = st.process(cam, lm)
+    finally:
+        st.close()
+    d = np.abs(out.astype(int) - cam.astype(int)).sum(2) / 3
+    oval = lm[body.FACE_OVAL, :2]
+    c = oval.mean(0)
+    m = np.zeros(img.shape[:2], np.uint8)
+    cv2.fillPoly(m, [(c + (oval - c) * 0.95).astype(np.int32)], 1)
+    chin = lm[152, :2].astype(int)
+    assert d[m > 0].mean() < 0.5                                   # face: untouched
+    assert d[420:500, 60:140].mean() < 0.5                          # orange spacesuit: untouched
+    assert d[chin[1] + 14:chin[1] + 36, chin[0] - 18:chin[0] + 18].mean() > 8   # neck skin: changed

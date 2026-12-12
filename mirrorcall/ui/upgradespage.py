@@ -104,7 +104,7 @@ class UpgradesPage(QWidget):
         self.mouth_check.toggled.connect(self.look_changed)
         l5.addWidget(self.hq_check)
         l5.addWidget(self.mouth_check)
-        l5.addWidget(label("The face's lighting is matched to your room automatically. Outfit and skin colour: "
+        l5.addWidget(label("The face's lighting is matched to your room automatically. Body skin colour: "
                            "Twin Studio. Changes apply to the next session."))
         lay.addWidget(g5)
         self._dl = None            # (progress 0..1, error or None, done)
@@ -275,8 +275,8 @@ class UpgradesPage(QWidget):
         about = ("Your face and head move like you, photo-real. It runs on a powerful rented graphics server, "
                  "so it works on any laptop. Needs good internet (Wi-Fi or strong 4G/5G). Priced per hour of use.")
         if getattr(self, "swap_only", False):
-            about = ("Smooth Face Swap for real calls: your real body, hands and room with the chosen face, plus "
-                     "your outfit. It runs on a powerful rented graphics server, so it works on any laptop. Needs "
+            about = ("Smooth Face Swap for real calls: your real body, hands and room with the chosen face. "
+                     "It runs on a powerful rented graphics server, so it works on any laptop. Needs "
                      "good internet (Wi-Fi or strong 4G/5G). Priced per hour of use.")
         code = cloud.load_code()
         mode = getattr(self.st.settings, "cloud_mode", "face")

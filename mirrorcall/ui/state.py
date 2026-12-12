@@ -137,8 +137,6 @@ class AppState:
                              match_light=s.match_room_light)
         cfg.disclosure_text = s.disclosure_text
         cfg.swap_only = bool(getattr(s, "face_swap_only", False))
-        cfg.outfit = getattr(s, "outfit", "") or ""
-        cfg.outfit_fabric = getattr(s, "outfit_fabric", "") or None
         cfg.skin_match = bool(getattr(s, "skin_match", True))
         try:
             sides = self.profiles.load_side_photos(prof[0])

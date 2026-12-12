@@ -79,9 +79,7 @@ class PipelineConfig:
     smoothing: float = 0.5
     match_light: bool = True       # twin follows changes in your room's light
     swap_only: bool = True         # Face Swap app: if Face Swap drops, show "Reconnecting" (never Standard)
-    outfit: str = ""               # Face Swap: outfit key from body.OUTFITS ("" = your own clothes)
-    outfit_fabric: Optional[str] = None   # Face Swap: your own fabric picture for the outfit
-    skin_match: bool = True        # Face Swap: neck, arms and hands take the new face's skin colour
+    skin_match: bool = True        # Face Swap: neck, arms and hands take the reference photo's skin colour
 
 
 @dataclass
@@ -133,7 +131,7 @@ class Pipeline:
         self._filter = OneEuroFilter(*smoothing_to_params(config.smoothing))
         self.quality = "medium" if config.quality == "auto" else config.quality
         self._engine = None
-        self._body = None                 # outfit + skin worker (Face Swap)
+        self._body = None                 # skin match worker (Face Swap)
         self._body_in = None
         self._held: Optional[str] = None  # Face Swap engine we are reconnecting to
         self._swap_in = None              # reconnected engine, ready to use
@@ -467,23 +465,14 @@ class Pipeline:
         c = self.cfg
         if self._body is not None or not getattr(self._engine, "real_scene", False) or self._engine_name == "hold":
             return
-        if not (getattr(c, "outfit", "") or getattr(c, "skin_match", False)):
+        if not getattr(c, "skin_match", False):
             return
         from . import body
-        fab = None
-        if getattr(c, "outfit_fabric", None):
-            try:
-                data = np.fromfile(c.outfit_fabric, np.uint8)
-                bgr = cv2.imdecode(data, cv2.IMREAD_COLOR)
-                fab = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB) if bgr is not None else None
-            except Exception as e:
-                log.warning("Fabric picture skipped: %s", e)
-        outfit = c.outfit if getattr(c, "outfit", "") in body.OUTFITS else None
-        self._body = body.BodyWorker(lambda: body.BodyStyler(outfit=outfit, skin_match=bool(c.skin_match),
-                                                             fabric_image=fab))
+        ref = (self._ref, self._ref_lm)
+        self._body = body.BodyWorker(lambda: body.BodyStyler(skin_match=True, reference=ref))
 
     def _style_body(self, twin, rgb, lm):
-        """Outfit + skin on the Face Swap picture (in its own thread; uses the newest result)."""
+        """Skin match on the Face Swap picture (in its own thread; uses the newest result)."""
         if self._body is None or self._engine_name == "hold":
             return twin
         if twin is not self._body_in:

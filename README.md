@@ -193,17 +193,15 @@ callserver/
 tests/             automated tests
 ```
 
-## Face Swap only, outfits and skin (this version)
+## Face Swap only (this version)
 
-MirrorCall now runs as a **Face Swap app**: your real body, hands and room, with the face you chose.
-The older Standard/Cloud Face twin modes are still in the code but hidden (`face_swap_only` setting).
+MirrorCall runs as a **Face Swap app**: your real body, hands, clothes and room - moving exactly as you
+move - with the face from your reference photo. (The older twin modes are kept in the code but hidden:
+`face_swap_only` setting.)
 
-- **Outfit** (Twin Studio -> Outfit and skin): Business suit and tie, Navy blazer, Agbada, Senator kaftan,
-  Ankara shirt, Hoodie, Denim jacket - or *My own clothes*. The outfit is fitted to your shoulders, arms
-  and hips every frame (MediaPipe Pose), lit with the folds and shadows of what you wear, and your hands
-  stay on top. *Use my own fabric...* puts any fabric photo (Ankara, lace, aso-oke...) on the outfit.
-- **Skin match**: neck, arms and hands take the chosen face's skin colour.
+- **Skin match** (Twin Studio, on by default): neck, arms and hands take the skin colour of the swapped
+  face - the reference face as it looks in your room's light. Only bare skin in the neck/arm/hand areas
+  changes; your face (Face Swap's work), clothes and room stay exactly as filmed.
 - **If Face Swap drops**: the last swapped picture is shown dimmed with "Reconnecting Face Swap..." and it
   reconnects by itself - the real face is never shown.
-- Works best facing the camera with your shoulders in view. Runs on the laptop's processor (about 50 ms per
-  picture on a 2-core test machine) in its own thread.
+- The skin step runs in its own thread (about 60 ms per picture on a 2-core test machine).
