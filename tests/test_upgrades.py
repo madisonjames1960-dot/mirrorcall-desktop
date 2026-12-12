@@ -155,6 +155,7 @@ def _page(monkeypatch, gpus, ram=16.0, named=(), show_pro=True):
     from mirrorcall.ui.upgradespage import UpgradesPage
     QApplication.instance() or QApplication([])
     st = AppState()
+    st.settings.face_swap_only = False          # these test the (hidden) twin engines
     st.hw = hw(ram, named)
     monkeypatch.setattr(upgrades, "nvidia_gpus", lambda *a, **k: list(gpus))
     st._gpus = list(gpus)

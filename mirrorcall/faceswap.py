@@ -280,13 +280,14 @@ def swap_mask(size: int, keep_mouth: bool = False) -> np.ndarray:
 
 
 def color_match(fake: np.ndarray, real: np.ndarray) -> np.ndarray:
-    """Shift the new face's colour and brightness to match the real face's light (centre of the face)."""
+    """Match the new face's brightness to the room's light (the chosen face keeps its own skin colour)."""
     s = fake.shape[0]
     c = slice(int(s * 0.3), int(s * 0.75)), slice(int(s * 0.3), int(s * 0.7))
     f = cv2.cvtColor(fake, cv2.COLOR_RGB2LAB).astype(np.float32)
     r = cv2.cvtColor(real, cv2.COLOR_RGB2LAB).astype(np.float32)
     shift = r[c].reshape(-1, 3).mean(0) - f[c].reshape(-1, 3).mean(0)
-    shift[0] *= 0.6                                   # light: mostly; keep some of the face's own tone
+    shift[0] *= 0.5                                   # room light only ...
+    shift[1:] = 0.0                                   # ... the chosen face keeps its own skin colour
     f += np.clip(shift, -25, 25)
     return cv2.cvtColor(np.clip(f, 0, 255).astype(np.uint8), cv2.COLOR_LAB2RGB)
 

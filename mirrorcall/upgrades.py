@@ -176,6 +176,19 @@ def usable_engines(settings, current_gpu: str = "") -> List[str]:
     return out
 
 
+def swap_engine(settings, current_gpu: str = "") -> Optional[str]:
+    """Face Swap only: the cloud Face Swap when it passed its test, else the laptop Face Swap,
+    else None (not set up yet). The laptop wins when its tick box is on."""
+    usable = usable_engines(settings, current_gpu)
+    if "local_swap" in usable and getattr(settings, "local_swap_test", False):
+        return "local_swap"
+    if "cloud_swap" in usable:
+        return "cloud_swap"
+    if "local_swap" in usable:
+        return "local_swap"
+    return None
+
+
 def best_engine(settings, current_gpu: str = "") -> str:
     """Auto mode: the best engine that is proven to work here, else Standard."""
     from .engines import ENGINES

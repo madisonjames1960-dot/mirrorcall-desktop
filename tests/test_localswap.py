@@ -147,7 +147,7 @@ def test_laptop_test_only_used_when_switched_on(monkeypatch):
     assert upgrades.best_engine(s, "") == "local_swap"
 
 
-def test_missing_files_falls_back_to_standard(face, tmp_path, monkeypatch):
+def test_missing_files_shows_connecting_not_real_face(face, tmp_path, monkeypatch):
     from mirrorcall.pipeline import Pipeline, PipelineConfig
     from test_pipeline_ui import FakeCamera
     monkeypatch.setattr(faceswap, "models_dir", lambda: tmp_path)
@@ -158,8 +158,10 @@ def test_missing_files_falls_back_to_standard(face, tmp_path, monkeypatch):
     time.sleep(2)
     s = p.stats
     p.stop()
-    assert s.error is None and s.engine == "lite" and "Download the Face Swap test files" in s.notice
-    assert s.notice.startswith("Face Swap test (this laptop, slow) could not start")
+    out, _, _ = p.latest()
+    # Face Swap only: no Standard twin and never the real face - a dark "Connecting" card, retrying
+    assert s.error is None and s.engine == "hold" and "Download the Face Swap test files" in s.notice
+    assert out is not None and out.mean() < 60
 
 
 # ---------- the Upgrades page ----------
@@ -177,7 +179,10 @@ def test_page_download_then_switch_on(monkeypatch, tmp_path):
             progress(f)
         state["ready"] = True
     monkeypatch.setattr(faceswap, "download_models", fake_download)
+    from mirrorcall import cloud
+    cloud.forget_code()
     st = AppState()
+    st.settings.face_swap_only = True
     st._gpus = []
     page = UpgradesPage(st, lambda: None)
     page.show()
@@ -195,6 +200,6 @@ def test_page_download_then_switch_on(monkeypatch, tmp_path):
         page.local_check.setChecked(True)
         assert st.settings.local_swap_test and st.chosen_engine() == "local_swap"
         page.local_check.setChecked(False)
-        assert st.chosen_engine() == "lite"
+        assert st.chosen_engine() == "local_swap"      # Face Swap only: the laptop until the cloud is set up
     finally:
         page.close()

@@ -38,7 +38,9 @@ class UpgradesPage(QWidget):
         self.open_url = lambda url: QDesktopServices.openUrl(QUrl(url))   # replaceable in tests
         self._test_result: Optional[upgrades.EngineTest] = None
         self._testing: Optional[str] = None
-        frame, lay = page_frame("Upgrades", "Better twin quality from powerful cloud servers - works on any laptop.")
+        frame, lay = page_frame("Upgrades", "Set up Face Swap: free on this laptop to check the look, or smooth on a "
+                                "cloud GPU for real calls." if getattr(st.settings, "face_swap_only", False) else
+                                "Better twin quality from powerful cloud servers - works on any laptop.")
 
         g0 = QGroupBox("Your twin engine now")
         l0 = QVBoxLayout(g0)
@@ -102,7 +104,8 @@ class UpgradesPage(QWidget):
         self.mouth_check.toggled.connect(self.look_changed)
         l5.addWidget(self.hq_check)
         l5.addWidget(self.mouth_check)
-        l5.addWidget(label("Skin colour is matched to your room automatically. Changes apply to the next session."))
+        l5.addWidget(label("The face's lighting is matched to your room automatically. Outfit and skin colour: "
+                           "Twin Studio. Changes apply to the next session."))
         lay.addWidget(g5)
         self._dl = None            # (progress 0..1, error or None, done)
         self._speed = None         # (running, result text)
@@ -110,6 +113,7 @@ class UpgradesPage(QWidget):
         self.local_timer.timeout.connect(self._poll_local)
 
         self.cloud = {}
+        self.cloud_groups = {}
         for kind, title, btn_text in (
                 ("cloud_face", "Cloud Face - photo-real face and head", "Request Cloud Face"),
                 ("cloud_body", "Cloud Full Body - the whole person moves", "Request Cloud Full Body")):
@@ -126,6 +130,7 @@ class UpgradesPage(QWidget):
             lg.addLayout(r)
             lay.addWidget(g)
             self.cloud[kind] = (lbl, b)
+            self.cloud_groups[kind] = g
             if kind == "cloud_face":
                 face_layout = lg
         self.cloud_lbl, self.cloud_btn = self.cloud["cloud_face"]
@@ -165,6 +170,19 @@ class UpgradesPage(QWidget):
         face_layout.addWidget(self.mode_row)
         self.code_msg = ""
         self.groups = {"hw": g1, "pro": g2}
+        # ---- Face Swap only: hide what is not Face Swap ----
+        self.swap_only = bool(getattr(st.settings, "face_swap_only", False))
+        if self.swap_only:
+            for gw in (g1, g2, self.cloud_groups["cloud_body"]):
+                gw.hide()
+            g0.setTitle("Face Swap now")
+            g4.setTitle("Face Swap on this laptop (free, slow - for checking the look)")
+            self.cloud_groups["cloud_face"].setTitle("Face Swap on a cloud GPU (smooth - for real calls)")
+            self.cloud_btn.setText("Request Cloud Face Swap")
+            if getattr(st.settings, "cloud_mode", "face") != "swap":
+                st.settings.cloud_mode = "swap"
+                st.settings.save()
+            self.mode_row.hide()
         lay.addStretch()
         QVBoxLayout(self).addWidget(frame)
         self.layout().setContentsMargins(0, 0, 0, 0)
@@ -191,7 +209,17 @@ class UpgradesPage(QWidget):
         engine = st.chosen_engine()
         title = ENGINES[engine].title if engine in ENGINES else engine
         running = st.pipeline.stats.engine if st.pipeline else None
-        self.now_lbl.setText(f"<b>{title}</b>" + (f" - {_c('in use in your live session', GOOD)}" if running else "")
+        if getattr(self, "swap_only", False):
+            if engine is None:
+                self.now_lbl.setText(_c("Face Swap is not set up yet: download the free laptop files below to try "
+                                        "it, or add a cloud access code for smooth calls.", WARN))
+            else:
+                self.now_lbl.setText(f"<b>{title}</b>" + (f" - {_c('in use in your live session', GOOD)}" if running else "")
+                                     + "<br>" + _c("If Face Swap drops during a call, MirrorCall shows "
+                                                   "'Reconnecting' and reconnects by itself. Your real face is "
+                                                   "never shown.", MUTED))
+        else:
+            self.now_lbl.setText(f"<b>{title}</b>" + (f" - {_c('in use in your live session', GOOD)}" if running else "")
                              + "<br>" + _c("MirrorCall always picks the best engine that has passed a test on "
                                            "this computer. If an engine ever fails during a call, it switches "
                                            "to Standard by itself and your call continues.", MUTED))
@@ -238,12 +266,18 @@ class UpgradesPage(QWidget):
             "made for companies. Early access: set up after a test with your own photo."
             "<br>" + safe)
         show_pro = bool(getattr(self.st.settings, "show_pro_upgrade", False))
+        if getattr(self, "swap_only", False):
+            show_pro = False
         self.groups["pro"].setVisible(show_pro)
         self.groups["hw"].setVisible(show_pro)
 
     def _refresh_cloud_face(self, safe: str) -> None:
         about = ("Your face and head move like you, photo-real. It runs on a powerful rented graphics server, "
                  "so it works on any laptop. Needs good internet (Wi-Fi or strong 4G/5G). Priced per hour of use.")
+        if getattr(self, "swap_only", False):
+            about = ("Smooth Face Swap for real calls: your real body, hands and room with the chosen face, plus "
+                     "your outfit. It runs on a powerful rented graphics server, so it works on any laptop. Needs "
+                     "good internet (Wi-Fi or strong 4G/5G). Priced per hour of use.")
         code = cloud.load_code()
         mode = getattr(self.st.settings, "cloud_mode", "face")
         test = upgrades.saved_tests(self.st.settings).get(self._engine_for(mode))
@@ -276,7 +310,8 @@ class UpgradesPage(QWidget):
         req.setVisible(show_req)
         self.code_row.setVisible(show_code)
         self.face_actions.setVisible(show_actions)
-        self.mode_row.setVisible(code is not None and not code.expired and self._testing is None)
+        self.mode_row.setVisible(code is not None and not code.expired and self._testing is None
+                                 and not getattr(self, "swap_only", False))
 
     # ---------- free Face Swap test on this laptop ----------
     def _refresh_local(self) -> None:

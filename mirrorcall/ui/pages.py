@@ -10,7 +10,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QGridLayout, QGroupBox, QHBoxLayout,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QGridLayout, QGroupBox, QHBoxLayout, QLabel,
                                QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPushButton,
                                QScrollArea, QSlider, QSpinBox, QTextBrowser, QVBoxLayout, QWidget)
 
@@ -23,7 +23,7 @@ from ..profiles import CONSENT_TEXT, MAX_SIDE_PHOTOS, ConsentRecord, check_photo
 from .. import calls
 from .startcall import StartCall
 from .state import AppState, CameraCheck
-from .widgets import Card, VideoView, label
+from .widgets import Card, VideoView, label, to_pixmap
 
 
 def page_frame(title: str, subtitle: str = ""):
@@ -128,7 +128,7 @@ class StudioPage(QWidget):
         self.photo_check = None
         self.camcheck = None
         self.live_passed = False
-        frame, lay = page_frame("Twin Studio", "Create your twin from your own photo, then tune how it moves.")
+        frame, lay = page_frame("Twin Studio", "Choose the face to show, and your outfit." if getattr(st.settings, "face_swap_only", False) else "Create your twin from your own photo, then tune how it moves.")
 
         # step 1 - photo
         g1 = QGroupBox("1. Your reference photo")
@@ -210,10 +210,11 @@ class StudioPage(QWidget):
         l4.addWidget(self.list)
         l4.addLayout(row)
         l4.addLayout(side_row)
-        l4.addWidget(label("Optional: add 1 or 2 photos of the same person with the head turned a quarter "
-                           "to the left and/or right. When you turn your head, the twin then shows the real "
-                           "side of the face instead of stretching the front photo. Same light and clothes "
-                           "as the front photo work best.", "muted"))
+        self._side_note = label("Optional: add 1 or 2 photos of the same person with the head turned a quarter "
+                                "to the left and/or right. When you turn your head, the twin then shows the real "
+                                "side of the face instead of stretching the front photo. Same light and clothes "
+                                "as the front photo work best.", "muted")
+        l4.addWidget(self._side_note)
         lay.addWidget(g4)
 
         # tuning
@@ -234,6 +235,56 @@ class StudioPage(QWidget):
             l5.addWidget(label(tip, "muted"), i, 2)
             w.valueChanged.connect(self.tuning_changed)
         lay.addWidget(g5)
+
+        # outfit + skin (Face Swap)
+        g6 = QGroupBox("Outfit and skin (Face Swap)")
+        l6 = QHBoxLayout(g6)
+        left = QVBoxLayout()
+        orow = QHBoxLayout()
+        orow.addWidget(label("Outfit"))
+        self.outfit_box = QComboBox()
+        from .. import body as _body
+        self._outfit_keys = [""] + list(_body.OUTFITS)
+        self.outfit_box.addItem("My own clothes")
+        for k in self._outfit_keys[1:]:
+            self.outfit_box.addItem(_body.OUTFITS[k]["title"])
+        cur = getattr(s, "outfit", "") or ""
+        self.outfit_box.setCurrentIndex(self._outfit_keys.index(cur) if cur in self._outfit_keys else 0)
+        self.outfit_box.currentIndexChanged.connect(self.outfit_changed)
+        orow.addWidget(self.outfit_box, 1)
+        left.addLayout(orow)
+        frow = QHBoxLayout()
+        self.fabric_btn = QPushButton("Use my own fabric...")
+        self.fabric_btn.clicked.connect(self.choose_fabric)
+        self.fabric_clear = QPushButton("Remove my fabric")
+        self.fabric_clear.clicked.connect(self.clear_fabric)
+        frow.addWidget(self.fabric_btn)
+        frow.addWidget(self.fabric_clear)
+        frow.addStretch()
+        left.addLayout(frow)
+        self.fabric_lbl = label("", "muted")
+        left.addWidget(self.fabric_lbl)
+        self.skin_box = QCheckBox("Match my neck, arms and hands to the new face's skin colour")
+        self.skin_box.setChecked(bool(getattr(s, "skin_match", True)))
+        self.skin_box.toggled.connect(self.outfit_changed)
+        left.addWidget(self.skin_box)
+        left.addWidget(label("The outfit is fitted to your shoulders and arms and follows you live, with the "
+                             "folds and light of what you are wearing. Works best facing the camera with "
+                             "your shoulders in view. Changes apply to your next live session.", "muted"))
+        left.addStretch()
+        l6.addLayout(left, 1)
+        self.outfit_preview = QLabel()
+        self.outfit_preview.setFixedSize(130, 208)
+        l6.addWidget(self.outfit_preview)
+        lay.addWidget(g6)
+        self._refresh_outfit()
+
+        # Face Swap only: the Standard twin's settings are not used
+        if getattr(s, "face_swap_only", False):
+            g5.hide()
+            for b in (add_side, clear_side):
+                b.hide()
+            self._side_note.hide()
         lay.addStretch()
         QVBoxLayout(self).addWidget(frame)
         self.layout().setContentsMargins(0, 0, 0, 0)
@@ -245,6 +296,67 @@ class StudioPage(QWidget):
         self.update_create_enabled()
         self.name_edit.textChanged.connect(self.update_create_enabled)
         self.consent_box.toggled.connect(self.update_create_enabled)
+
+    # ----- outfit -----
+    def outfit_changed(self, *_):
+        s = self.st.settings
+        s.outfit = self._outfit_keys[self.outfit_box.currentIndex()]
+        s.skin_match = self.skin_box.isChecked()
+        s.save()
+        self._refresh_outfit()
+
+    def _fabric_rgb(self):
+        path = getattr(self.st.settings, "outfit_fabric", "") or ""
+        if not path or not Path(path).exists():
+            return None
+        bgr = cv2.imdecode(np.fromfile(path, np.uint8), cv2.IMREAD_COLOR)
+        return cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB) if bgr is not None else None
+
+    def _refresh_outfit(self):
+        from .. import body as _body
+        key = self._outfit_keys[self.outfit_box.currentIndex()]
+        fab = self._fabric_rgb()
+        has_fab = fab is not None
+        self.fabric_btn.setEnabled(bool(key))
+        self.fabric_clear.setVisible(has_fab)
+        self.fabric_lbl.setText(("Your fabric is used for this outfit." if has_fab else
+                                 "Tip: use a photo of any fabric (Ankara, lace, aso-oke...) for the outfit.")
+                                if key else "")
+        if not key:
+            self.outfit_preview.clear()
+            self.outfit_preview.setText("Your own\nclothes")
+            self.outfit_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            return
+        try:
+            if has_fab:
+                fab = cv2.resize(fab, (256, max(16, int(256 * fab.shape[0] / fab.shape[1]))), interpolation=cv2.INTER_AREA)
+            img = _body.outfit_preview(key, fab, 130)
+            self.outfit_preview.setPixmap(to_pixmap(img, 130, 208))
+        except Exception as e:
+            self.outfit_preview.setText(f"Preview\nnot available\n({e})")
+
+    def choose_fabric(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Choose a fabric picture", str(Path.home()),
+                                              "Images (*.jpg *.jpeg *.png *.bmp *.webp)")
+        if not path:
+            return
+        bgr = cv2.imdecode(np.fromfile(path, np.uint8), cv2.IMREAD_COLOR)
+        if bgr is None:
+            QMessageBox.information(self, APP_NAME, "Could not open this image file.")
+            return
+        d = data_dir() / "fabrics"
+        d.mkdir(parents=True, exist_ok=True)
+        dest = d / ("fabric_" + str(int(time.time())) + ".png")
+        ok, buf = cv2.imencode(".png", bgr)
+        buf.tofile(str(dest))            # keep a copy: the original file stays untouched
+        self.st.settings.outfit_fabric = str(dest)
+        self.st.settings.save()
+        self._refresh_outfit()
+
+    def clear_fabric(self):
+        self.st.settings.outfit_fabric = ""
+        self.st.settings.save()
+        self._refresh_outfit()
 
     def choose_photo(self):
         path, _ = QFileDialog.getOpenFileName(self, "Choose your photo", str(Path.home()),

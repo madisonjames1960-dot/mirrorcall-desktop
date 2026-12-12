@@ -22,6 +22,10 @@ class Settings:
     upgrade_contact: str = "+2348144688722"   # WhatsApp for Cloud upgrade requests
     show_pro_upgrade: bool = False
     cloud_mode: str = "face"                  # face = photo comes alive | swap = your body, new face
+    face_swap_only: bool = True               # this build is a Face Swap app (Standard twin etc. hidden)
+    outfit: str = ""                          # Face Swap: outfit key ("" = my own clothes)
+    outfit_fabric: str = ""                   # Face Swap: my own fabric picture for the outfit (path)
+    skin_match: bool = True                   # Face Swap: neck, arms and hands match the new face
     swap_high_quality: bool = True            # Face Swap: sharper swap + face sharpener
     swap_keep_mouth: bool = False             # Face Swap: show my real mouth (teeth, tongue)
     local_swap_test: bool = False             # free, slow Face Swap preview on this laptop (no cloud)            # local Pro option (own NVIDIA card) - off: Cloud only

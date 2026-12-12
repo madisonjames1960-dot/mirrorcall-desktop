@@ -56,7 +56,12 @@ def test_live_call_in_face_swap_mode(face, monkeypatch, swap_server):
     src = cv2.resize(cv2.resize(img, (int(img.shape[1] * min(1, 720 / max(img.shape[:2]))),
                                       int(img.shape[0] * min(1, 720 / max(img.shape[:2]))))), (64, 64),
                      interpolation=cv2.INTER_AREA).astype(int)
-    assert np.abs(patch - src).mean() < 25
+    # search a few pixels around the nose (live tracking wobbles by 1-3 px)
+    area = last[cy - 40:cy + 40, cx - 40:cx + 40]
+    res = cv2.matchTemplate(area.astype(np.float32), src.astype(np.float32), cv2.TM_SQDIFF)
+    _, _, (bx, by), _ = cv2.minMaxLoc(res)
+    best = area[by:by + 64, bx:bx + 64].astype(int)
+    assert np.abs(best - src).mean() < 25 and abs(bx - 8) <= 6 and abs(by - 8) <= 6
     assert out is not None and out.shape == (720, 1280, 3) and s.fps > 10
 
 
@@ -68,7 +73,7 @@ def test_real_face_never_shown_while_connecting(face, swap_server):
     assert first.mean() < 40                              # dark "Connecting" card, not the webcam
 
 
-def test_server_without_swap_mode_uses_standard(face, monkeypatch, tmp_path):
+def test_server_without_swap_mode_holds_and_never_shows_real_face(face, monkeypatch, tmp_path):
     s = LiveServer(tmp_path, renderer=StubRenderer(), modes=("face",))
     try:
         eng = CloudSwapEngine(code=s.code())
@@ -78,26 +83,41 @@ def test_server_without_swap_mode_uses_standard(face, monkeypatch, tmp_path):
         p.start()
         time.sleep(2.5)
         st = p.stats
+        out, _, _ = p.latest()
         p.stop()
-        assert st.error is None and st.engine == "lite" and "does not offer swap" in st.notice
+        # Face Swap only: no Standard twin - a "Connecting" card, and it keeps retrying
+        assert st.error is None and st.engine == "hold" and "retrying" in st.notice
+        assert out is not None and out.mean() < 60
     finally:
         s.stop()
 
 
-def test_swap_cloud_drops_mid_call_switches_to_standard(face, monkeypatch, tmp_path):
+def test_swap_cloud_drops_then_comes_back(face, monkeypatch, tmp_path):
     s = LiveServer(tmp_path, renderer=StubRenderer(), swap_renderer=StubSwapRenderer())
-    p = _pipeline(face, monkeypatch, s.code())
+    code = s.code()
+    p = _pipeline(face, monkeypatch, code)
     p.start()
     time.sleep(2.5)
     assert p.stats.engine == "cloud_swap"
-    s.stop()
+    good, _, _ = p.latest()
+    s.stop()                                     # internet / server gone
     time.sleep(6)
     st = p.stats
-    out, _, _ = p.latest()
-    p.stop()
+    held, _, _ = p.latest()
     assert st.error is None, st.error
-    assert st.engine == "lite" and "switched to Standard" in st.notice
-    assert out is not None and st.fps > 10
+    assert st.engine == "hold" and "reconnecting" in st.notice
+    assert held is not None and st.fps > 10
+    assert held.mean() < good.mean()             # the last swapped picture, dimmed - not the webcam
+    s2 = LiveServer(tmp_path, renderer=StubRenderer(), swap_renderer=StubSwapRenderer(), port=s.port)
+    try:
+        t0 = time.time()
+        while p.stats.engine != "cloud_swap" and time.time() - t0 < 25:
+            time.sleep(0.5)
+        st = p.stats
+        p.stop()
+        assert st.engine == "cloud_swap" and "back" in st.notice     # reconnected by itself
+    finally:
+        s2.stop()
 
 
 def test_swap_connection_test_and_mode_choice(swap_server, monkeypatch):
@@ -125,6 +145,7 @@ def test_page_switch_to_face_swap(swap_server, monkeypatch):
     monkeypatch.setattr(upgrades, "test_cloud", lambda mode, **k: real(mode, code=cloud.load_code(), seconds=2.0))
     cloud.forget_code()
     st = AppState()
+    st.settings.face_swap_only = False          # mode choice exists only when twin modes are shown
     st._gpus = []
     st.settings.cloud_mode = "face"
     page = UpgradesPage(st, lambda: None)
@@ -284,3 +305,102 @@ def test_too_slow_high_quality_switches_to_fast(monkeypatch, tmp_path):
         assert r.ok and r.switched_to_fast and "Fast quality is used" in r.message, r.message
     finally:
         s.stop()
+
+
+def test_face_swap_only_app(swap_server, monkeypatch, tmp_path):
+    """The app as shipped: only Face Swap. Twin choices hidden; nothing starts until Face Swap is set up;
+    after the cloud test passes, calls use Cloud Face Swap with the chosen outfit."""
+    from PySide6.QtWidgets import QApplication
+    from mirrorcall.ui.state import AppState
+    from mirrorcall.ui.upgradespage import UpgradesPage
+    from mirrorcall.ui.pages import StudioPage
+    from mirrorcall import faceswap as _fs
+    app = QApplication.instance() or QApplication([])
+    monkeypatch.setattr(_fs, "models_ready", lambda root=None, files=None: False)
+    real = upgrades.test_cloud
+    monkeypatch.setattr(upgrades, "test_cloud", lambda mode, **k: real(mode, code=cloud.load_code(), seconds=2.0))
+    cloud.forget_code()
+    st = AppState()
+    st._gpus = []
+    st.settings.face_swap_only = True                # as shipped (other tests may have saved False)
+    assert st.chosen_engine() is None
+    page = UpgradesPage(st, lambda: None)
+    page.show()
+    try:
+        assert not page.groups["pro"].isVisible() and not page.cloud_groups["cloud_body"].isVisible()
+        assert not page.mode_row.isVisible() and "not set up yet" in page.now_lbl.text()
+        page.code_edit.setText(codes_make(swap_server))
+        page.activate_btn.click()
+        t0 = time.time()
+        while page._testing and time.time() - t0 < 20:
+            app.processEvents()
+            time.sleep(0.05)
+        app.processEvents()
+        assert st.chosen_engine() == "cloud_swap", page.cloud_lbl.text()
+    finally:
+        page.close()
+    studio = StudioPage(st, lambda: None)
+    try:
+        assert studio.outfit_box.count() == 1 + 7
+        studio.outfit_box.setCurrentIndex(studio._outfit_keys.index("suit"))
+        assert st.settings.outfit == "suit" and studio.outfit_preview.pixmap() is not None
+        assert not studio._side_note.isVisible()
+    finally:
+        studio.close()
+    st.settings.outfit = ""
+    (st.settings.extra or {}).pop("engine_tests", None)      # leave no saved cloud state for other tests
+    st.settings.save()
+    cloud.forget_code()
+
+
+def codes_make(server):
+    from cloudface import codes
+    from test_cloudface import SECRET
+    return codes.make_code(SECRET, server.url, "Acme Ltd", 10, 30)
+
+
+def test_outfit_and_skin_in_live_call(monkeypatch, tmp_path):
+    """Live pipeline with Face Swap + outfit: the orange spacesuit becomes the chosen suit, the face stays."""
+    from mirrorcall.benchmark import sample_face
+    from mirrorcall import tracking
+    img = sample_face()
+    lm = tracking.detect_once(img)
+    s = LiveServer(tmp_path, renderer=StubRenderer(), swap_renderer=StubSwapRenderer())
+    try:
+        from mirrorcall.pipeline import Pipeline, PipelineConfig
+        from test_pipeline_ui import FakeCamera
+        monkeypatch.setattr(cloud, "load_code", lambda root=None: s.code())
+        cfg = PipelineConfig(fps=20, virtual_camera=False, quality="medium")
+        cfg.outfit, cfg.skin_match = "suit", True
+        class Still:                                # a still camera, so raw and styled pictures line up
+            def read(self):
+                return True, cv2.cvtColor(img, cv2.COLOR_RGB2BGR)
+
+            def release(self):
+                pass
+        p = Pipeline(cfg, img, lm, engine_name="cloud_swap", source_factory=Still)
+        p.start()
+        time.sleep(5)
+        st = p.stats
+        styled = p._body.result() if p._body else None
+        raw = p._body_in                           # the Face Swap picture before outfit/skin
+        done = p._body.done if p._body else 0
+        p.stop()
+        assert st.error is None and st.engine == "cloud_swap", (st.error, st.notice)
+        assert styled is not None and done > 5
+        chest = styled[300:420, 120:300].reshape(-1, 3).mean(0)
+        before = img[300:420, 120:300].reshape(-1, 3).mean(0)
+        assert before[0] > before[2] + 60          # orange spacesuit ...
+        assert abs(chest[0] - chest[2]) < 25 and chest.mean() < 110   # ... is now a dark grey suit
+        fy0, fy1 = int(lm[:, 1].min()), int(lm[:, 1].max())
+        fx0, fx1 = int(lm[:, 0].min()), int(lm[:, 0].max())
+        from mirrorcall.body import FACE_OVAL
+        oval = lm[FACE_OVAL, :2]
+        c = oval.mean(0)
+        m = np.zeros(img.shape[:2], np.uint8)
+        cv2.fillPoly(m, [(c + (oval - c) * 0.9).astype(np.int32)], 1)
+        face_diff = np.abs(styled.astype(int) - raw.astype(int)).sum(2)[m > 0].mean() / 3
+        assert face_diff < 6, face_diff            # the face is left exactly as Face Swap made it
+    finally:
+        s.stop()
+

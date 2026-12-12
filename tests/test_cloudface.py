@@ -22,8 +22,11 @@ SECRET = "seller-secret-0123456789abcdef"
 class LiveServer:
     """A real Cloud Face server in a background thread (stand-in renderer, no GPU)."""
 
-    def __init__(self, tmp_path, max_sessions=2, renderer=None, swap_renderer=None, modes=None):
-        s = socket.socket(); s.bind(("127.0.0.1", 0)); self.port = s.getsockname()[1]; s.close()
+    def __init__(self, tmp_path, max_sessions=2, renderer=None, swap_renderer=None, modes=None, port=0):
+        if port:
+            self.port = port
+        else:
+            s = socket.socket(); s.bind(("127.0.0.1", 0)); self.port = s.getsockname()[1]; s.close()
         self.url = f"http://127.0.0.1:{self.port}"
         self.cf = CloudFace(SECRET, renderer or StubRenderer(), max_sessions=max_sessions,
                             usage_path=tmp_path / "usage.json", swap_renderer=swap_renderer, modes=modes)
@@ -219,6 +222,7 @@ def test_page_activate_code_end_to_end(server, monkeypatch, tmp_path):
     monkeypatch.setattr(upgrades, "test_cloud", lambda mode, **k: real(mode, code=cloud.load_code(), seconds=2.0))
     cloud.forget_code()
     st = AppState()
+    st.settings.face_swap_only = False          # the (hidden) Cloud Face twin mode still works
     st._gpus = []
     page = UpgradesPage(st, lambda: None)
     page.show()

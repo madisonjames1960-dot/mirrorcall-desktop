@@ -85,7 +85,9 @@ class AppState:
             self.hw = hardware.detect()
         return upgrades.check_pro(self.hw, self.nvidia(refresh))
 
-    def chosen_engine(self) -> str:
+    def chosen_engine(self) -> Optional[str]:
+        if getattr(self.settings, "face_swap_only", False):
+            return upgrades.swap_engine(self.settings, self.gpu_key)
         return upgrades.best_engine(self.settings, self.gpu_key)
 
     # ----- profile -----
@@ -120,7 +122,11 @@ class AppState:
         """Returns an error message, or None when started."""
         prof = self.active_profile()
         if prof is None:
-            return "Create or select a twin in Twin Studio first."
+            return "Create or select a face in Twin Studio first."
+        engine = self.chosen_engine()
+        if engine is None:
+            return ("Face Swap is not set up yet. Open Upgrades: download the free laptop files, "
+                    "or add your cloud access code.")
         self.stop_session()
         s = self.settings
         cfg = PipelineConfig(camera_index=s.camera_index, fps=s.fps,
@@ -130,11 +136,15 @@ class AppState:
                              params=self.engine_params(), smoothing=s.smoothing,
                              match_light=s.match_room_light)
         cfg.disclosure_text = s.disclosure_text
+        cfg.swap_only = bool(getattr(s, "face_swap_only", False))
+        cfg.outfit = getattr(s, "outfit", "") or ""
+        cfg.outfit_fabric = getattr(s, "outfit_fabric", "") or None
+        cfg.skin_match = bool(getattr(s, "skin_match", True))
         try:
             sides = self.profiles.load_side_photos(prof[0])
         except Exception:
             sides = []
-        self.pipeline = Pipeline(cfg, prof[1], prof[2], engine_name=self.chosen_engine(), side_views=sides)
+        self.pipeline = Pipeline(cfg, prof[1], prof[2], engine_name=engine, side_views=sides)
         self.audio = AudioRouter(s.mic_device, s.audio_out_device, processing=s.voice_processing,
                                  gate_db=s.noise_gate_db)
         audio_msg = None
