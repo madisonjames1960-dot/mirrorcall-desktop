@@ -18,6 +18,11 @@ import numpy as np
 FACE_OVAL = [10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 378, 400, 377, 152,
              148, 176, 149, 150, 136, 172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109]
 
+# eyes and inner lips (never recoloured)
+EYE_L = [33, 7, 163, 144, 145, 153, 154, 155, 133, 173, 157, 158, 159, 160, 161, 246]
+EYE_R = [263, 249, 390, 373, 374, 380, 381, 382, 362, 398, 384, 385, 386, 387, 388, 466]
+LIPS_IN = [78, 95, 88, 178, 87, 14, 317, 402, 318, 324, 308, 415, 310, 311, 312, 13, 82, 81, 80, 191]
+
 # pose landmark ids (MediaPipe)
 NOSE, L_EYE, R_EYE, L_EAR, R_EAR, M_L, M_R = 0, 2, 5, 7, 8, 9, 10
 SH_L, SH_R, EL_L, EL_R, WR_L, WR_R = 11, 12, 13, 14, 15, 16
@@ -81,8 +86,9 @@ class BodyStyler:
     """Matches neck, arms and hands to the Face Swap face. Safe to call from the pipeline thread."""
 
     def __init__(self, skin_match: bool = True, work_width: int = 640, reference=None):
-        """The body takes the skin colour of the swapped face (the reference face as it looks in your
-        room's light and camera colours). `reference` is kept for callers; it is not needed."""
+        """reference: (photo rgb, face points). The swapped face AND the neck, arms and hands take the
+        reference photo's skin tone, adjusted to the light in your room. (The swap model itself keeps
+        most of your own skin tone, so this step is what makes the complexion match the photo.)"""
         import mediapipe as mp
         self.pose = mp.solutions.pose.Pose(static_image_mode=False, model_complexity=1, smooth_landmarks=True,
                                            enable_segmentation=True, smooth_segmentation=True,
@@ -91,6 +97,13 @@ class BodyStyler:
         self.work_width = work_width
         self.skin: Optional[SkinModel] = None
         self._target_lab: Optional[np.ndarray] = None
+        self.ref_lab: Optional[np.ndarray] = None
+        self.ref_scene_L = 128.0
+        if reference is not None and reference[1] is not None:
+            rimg = np.ascontiguousarray(reference[0])
+            self.ref_lab = self._face_cheeks_lab(rimg, np.asarray(reference[1])[:, :2])
+            self.ref_scene_L = float(cv2.cvtColor(rimg, cv2.COLOR_RGB2LAB)[..., 0].mean())
+        self.face_strength = 1.0
         self._pts: Optional[np.ndarray] = None
         self._lock = threading.Lock()
         self.last_ms = 0.0
@@ -147,9 +160,8 @@ class BodyStyler:
         if self.skin_match and self.skin is not None:
             flm = face_lm[:, :2] * k if self._exact else None
             zones = self._skin_zones(pts, lm[:, 2], h, w)          # neck, arms, hands - never the clothes' body
-            plan = self._skin_plan(img, pts, skinp * (1 - head) * zones, flm)
-            if plan is not None:
-                mask, shift = plan
+            plans = self._skin_plan(img, pts, skinp * (1 - head) * zones, flm)
+            for mask, shift in plans:
                 if k < 1:      # apply on the full-size picture: only skin pixels change, nothing gets softer
                     mask = cv2.resize(mask, (w0, h0), interpolation=cv2.INTER_LINEAR)
                 rgb = apply_shift(rgb, mask, shift)
@@ -247,23 +259,75 @@ class BodyStyler:
         lab = cv2.cvtColor(px, cv2.COLOR_RGB2LAB).reshape(-1, 3).astype(np.float32)
         return np.median(lab, axis=0)
 
+    def _target(self, img: np.ndarray, face_now: np.ndarray) -> np.ndarray:
+        """The skin colour to aim for: the reference photo's complexion, in this room's light."""
+        if self.ref_lab is None:
+            return face_now                                  # no reference: match the swapped face
+        scene_L = float(cv2.cvtColor(img, cv2.COLOR_RGB2LAB)[..., 0].mean())
+        light = float(np.clip(scene_L / max(self.ref_scene_L, 1.0), 0.6, 1.25))
+        L = float(np.clip(self.ref_lab[0] * light, 25, 235))
+        ab = 0.6 * self.ref_lab[1:] + 0.4 * face_now[1:]     # the photo's tone, with this camera's colour cast
+        return np.array([L, ab[0], ab[1]], np.float32)
+
     def _skin_plan(self, img: np.ndarray, pts: np.ndarray, skinp: np.ndarray,
                    flm: Optional[np.ndarray] = None):
-        """(soft skin mask, LAB shift) that moves the body's skin to the face's skin colour."""
-        tgt = self._face_cheeks_lab(img, flm) if flm is not None else None
-        if tgt is None:
-            tgt = self._face_skin_lab(img, pts)
-        if tgt is None:
-            return None
+        """[(soft mask, LAB shift), ...] for the face skin and for the body skin."""
+        face_now = self._face_cheeks_lab(img, flm) if flm is not None else None
+        if face_now is None:
+            face_now = self._face_skin_lab(img, pts)
+        if face_now is None:
+            return []
+        tgt = self._target(img, face_now)
         self._target_lab = tgt if self._target_lab is None else 0.8 * self._target_lab + 0.2 * tgt
+        lim = np.array([60, 20, 20], np.float32)
+        plans = []
+        # 1. the swapped face's skin (not eyes, teeth, brows, hair)
+        if self.ref_lab is not None and flm is not None:
+            fshift = np.clip(self._target_lab - face_now, -lim, lim) * self.face_strength
+            fmask = self._face_skin_mask(img, flm)
+            if fmask is not None:
+                plans.append((fmask, fshift))
+        # 2. neck, arms, hands
         sel = skinp > 0.5
-        if sel.sum() < 30:
+        if sel.sum() >= 30:
+            lab = cv2.cvtColor(img, cv2.COLOR_RGB2LAB)
+            body = np.median(lab[sel].astype(np.float32), axis=0)
+            shift = np.clip(self._target_lab - body, -lim, lim)
+            if self.ref_lab is None:
+                shift[0] *= 0.5                              # (old mode) keep the room's light on the body
+            plans.append((cv2.GaussianBlur(skinp, (0, 0), 1.2), shift))
+        return plans
+
+    @staticmethod
+    def _face_skin_mask(img: np.ndarray, flm: np.ndarray) -> Optional[np.ndarray]:
+        """Skin inside the face outline, judged by the face's own cheek colour."""
+        samp = skin_sample_ycc(img, flm)
+        if samp is None or len(samp) < 30:
             return None
-        lab = cv2.cvtColor(img, cv2.COLOR_RGB2LAB)
-        body = np.median(lab[sel].astype(np.float32), axis=0)
-        shift = self._target_lab - body
-        shift[0] *= 0.5                                          # keep the room's light on the body
-        return cv2.GaussianBlur(skinp, (0, 0), 1.2), shift
+        h, w = img.shape[:2]
+        oval = flm[FACE_OVAL]
+        c = oval.mean(0)
+        m = np.zeros((h, w), np.float32)
+        cv2.fillPoly(m, [(c + (oval - c) * 0.98).astype(np.int32)], 1.0, cv2.LINE_AA)
+        fw = float(np.linalg.norm(flm[234] - flm[454]))
+        m = cv2.GaussianBlur(m, (0, 0), max(1.5, fw * 0.035))
+        x0, y0 = np.floor(oval.min(0) - fw * 0.15).astype(int)
+        x1, y1 = np.ceil(oval.max(0) + fw * 0.15).astype(int)
+        x0, y0, x1, y1 = max(0, x0), max(0, y0), min(w, x1), min(h, y1)
+        if x1 - x0 < 8 or y1 - y0 < 8:
+            return None
+        # eyes and the inside of the mouth always keep their colour
+        keep = np.zeros((h, w), np.uint8)
+        for ids in (EYE_L, EYE_R, LIPS_IN):
+            pts_ = flm[ids]
+            cc = pts_.mean(0)
+            cv2.fillPoly(keep, [(cc + (pts_ - cc) * 1.35).astype(np.int32)], 1, cv2.LINE_AA)
+        m *= 1.0 - cv2.GaussianBlur(keep.astype(np.float32), (0, 0), max(1.0, fw * 0.015))
+        model = SkinModel.from_samples(samp)
+        ycc = cv2.cvtColor(np.ascontiguousarray(img[y0:y1, x0:x1]), cv2.COLOR_RGB2YCrCb)
+        p = np.zeros((h, w), np.float32)
+        p[y0:y1, x0:x1] = cv2.GaussianBlur(model.prob(ycc), (0, 0), 1.0)
+        return m * p
 
 
 def apply_shift(rgb: np.ndarray, mask: np.ndarray, shift: np.ndarray) -> np.ndarray:

@@ -390,14 +390,30 @@ class ToneSwapStub(StubSwapRenderer):
         return cv2.cvtColor(np.clip(lab, 0, 255).astype(np.uint8), cv2.COLOR_LAB2RGB)
 
 
-def test_skin_matches_the_swapped_face_in_live_call(monkeypatch, tmp_path):
-    """Live pipeline: the neck takes the swapped face's skin tone; the clothes stay exactly as filmed."""
+def _darker_reference(img, lm):
+    """The same photo, same light - but a darker, warmer complexion (only the face skin changes)."""
+    from mirrorcall.body import FACE_OVAL
+    m = np.zeros(img.shape[:2], np.uint8)
+    cv2.fillPoly(m, [lm[FACE_OVAL, :2].astype(np.int32)], 1)
+    lab = cv2.cvtColor(img, cv2.COLOR_RGB2LAB).astype(np.float32)
+    lab[m > 0] += (-45, 14, 18)
+    return cv2.cvtColor(np.clip(lab, 0, 255).astype(np.uint8), cv2.COLOR_LAB2RGB)
+
+
+def test_skin_matches_the_reference_photo_in_live_call(monkeypatch, tmp_path):
+    """Live pipeline: the swapped face AND the neck take the reference photo's skin tone (the swap model
+    alone keeps the person's own tone); the clothes stay exactly as filmed."""
     from mirrorcall.benchmark import sample_face
     from mirrorcall import tracking
+    from mirrorcall.body import BodyStyler
     img = sample_face()
     lm = tracking.detect_once(img)
     cam = _with_hand(img, lm)
-    s = LiveServer(tmp_path, renderer=StubRenderer(), swap_renderer=ToneSwapStub())
+    ref = _darker_reference(img, lm)
+    class PassSwap(StubSwapRenderer):          # stand-in swap that leaves the face clean (like the real
+        def render(self, frame_rgb, reset=False, kps=None, **o):   # model, it keeps the person's own tone)
+            return frame_rgb
+    s = LiveServer(tmp_path, renderer=StubRenderer(), swap_renderer=PassSwap())
     try:
         from mirrorcall.pipeline import Pipeline, PipelineConfig
         monkeypatch.setattr(cloud, "load_code", lambda root=None: s.code())
@@ -410,7 +426,7 @@ def test_skin_matches_the_swapped_face_in_live_call(monkeypatch, tmp_path):
 
             def release(self):
                 pass
-        p = Pipeline(cfg, img, lm, engine_name="cloud_swap", source_factory=Still)
+        p = Pipeline(cfg, ref, lm, engine_name="cloud_swap", source_factory=Still)
         p.start()
         time.sleep(5)
         st = p.stats
@@ -423,45 +439,51 @@ def test_skin_matches_the_swapped_face_in_live_call(monkeypatch, tmp_path):
 
         def lab_of(x, ys, xs):
             return cv2.cvtColor(np.ascontiguousarray(x[ys, xs]), cv2.COLOR_RGB2LAB).reshape(-1, 3).astype(np.float32).mean(0)
-        cheek = lm[50, :2].astype(int)
-        face_tone = lab_of(raw, slice(cheek[1] - 5, cheek[1] + 5), slice(cheek[0] - 5, cheek[0] + 5))
+        ref_tone = BodyStyler._face_cheeks_lab(ref, lm[:, :2])
+        cheek = lm[205, :2].astype(int)                       # a cheek spot
+        face_b, face_a = (lab_of(x, slice(cheek[1] - 4, cheek[1] + 4), slice(cheek[0] - 4, cheek[0] + 4)) for x in (raw, styled))
         chin = lm[152, :2].astype(int)
         neck = (slice(chin[1] + 14, chin[1] + 36), slice(chin[0] - 18, chin[0] + 18))
-        before, after = lab_of(raw, *neck), lab_of(styled, *neck)
-        for ch in (1, 2):                      # skin colour channels moved toward the swapped face
-            assert abs(after[ch] - face_tone[ch]) < abs(before[ch] - face_tone[ch]) - 4, (before, after, face_tone)
-        assert abs(after[0] - face_tone[0]) < abs(before[0] - face_tone[0])      # and brightness, partly
+        neck_b, neck_a = lab_of(raw, *neck), lab_of(styled, *neck)
+        for before, after in ((face_b, face_a), (neck_b, neck_a)):
+            assert abs(after[0] - ref_tone[0]) < abs(before[0] - ref_tone[0]) - 10, (before, after, ref_tone)
         suit = (slice(420, 500), slice(60, 140))
         assert np.abs(styled[suit].astype(int) - raw[suit].astype(int)).mean() < 2
     finally:
         s.stop()
 
 
-def test_skin_step_never_touches_face_or_clothes():
-    """Direct check on one picture: only the neck/arms/hands skin changes - face and clothes stay exact."""
+def test_skin_step_matches_face_and_body_to_reference_but_not_clothes():
+    """Direct check on one picture: face skin and neck skin move to the reference photo's tone;
+    clothes stay exact; without a reference photo the face is left alone."""
     from mirrorcall.benchmark import sample_face
     from mirrorcall import tracking, body
     img = sample_face()
     lm = tracking.detect_once(img)
     cam = _with_hand(img, lm)
-    lab = cv2.cvtColor(img, cv2.COLOR_RGB2LAB).astype(np.float32)
-    lab[..., 0] -= 45
-    lab[..., 1] += 14
-    lab[..., 2] += 18
-    ref = cv2.cvtColor(np.clip(lab, 0, 255).astype(np.uint8), cv2.COLOR_LAB2RGB)
-    st = body.BodyStyler(reference=(ref, lm))
-    try:
-        st.learn_real_skin(cam, lm)
-        for _ in range(3):
-            out = st.process(cam, lm)
-    finally:
-        st.close()
+    ref = _darker_reference(img, lm)
+
+    def run(reference):
+        st = body.BodyStyler(reference=reference)
+        try:
+            st.learn_real_skin(cam, lm)
+            for _ in range(3):
+                out = st.process(cam, lm)
+        finally:
+            st.close()
+        return out
+    out = run((ref, lm))
     d = np.abs(out.astype(int) - cam.astype(int)).sum(2) / 3
-    oval = lm[body.FACE_OVAL, :2]
-    c = oval.mean(0)
-    m = np.zeros(img.shape[:2], np.uint8)
-    cv2.fillPoly(m, [(c + (oval - c) * 0.95).astype(np.int32)], 1)
     chin = lm[152, :2].astype(int)
-    assert d[m > 0].mean() < 0.5                                   # face: untouched
     assert d[420:500, 60:140].mean() < 0.5                          # orange spacesuit: untouched
     assert d[chin[1] + 14:chin[1] + 36, chin[0] - 18:chin[0] + 18].mean() > 8   # neck skin: changed
+    c = lm[205, :2].astype(int)
+    assert d[c[1] - 4:c[1] + 4, c[0] - 4:c[0] + 4].mean() > 8      # face skin: changed toward the photo
+    eye = lm[468, :2].astype(int)                                   # iris: not skin, stays
+    assert d[eye[1] - 1:eye[1] + 2, eye[0] - 1:eye[0] + 2].mean() < 6
+    plain = run(None)                                               # no reference photo: face untouched
+    oval = lm[body.FACE_OVAL, :2]
+    cc = oval.mean(0)
+    m = np.zeros(img.shape[:2], np.uint8)
+    cv2.fillPoly(m, [(cc + (oval - cc) * 0.95).astype(np.int32)], 1)
+    assert (np.abs(plain.astype(int) - cam.astype(int)).sum(2) / 3)[m > 0].mean() < 0.5
