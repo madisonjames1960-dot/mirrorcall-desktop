@@ -74,7 +74,25 @@ def _check_full_look_parts() -> str:
         img = np.zeros((720, 1280, 4), np.uint8)
         src.capture_frame(rtc.VideoFrame(1280, 720, rtc.VideoBufferType.RGBA, img.tobytes()))
     asyncio.run(make())
-    return f"livekit video ok, Decart model {models.realtime('lucy-2.1').name}"
+
+    # fal.ai plug-in: WebRTC (aiortc) can make an offer with a video track, and frames convert
+    import av
+    import fal_client  # noqa: F401
+    from aiortc import RTCPeerConnection
+
+    from .engines.fal_lucy import _CameraTrack
+
+    async def offer() -> int:
+        pc = RTCPeerConnection()
+        pc.addTrack(_CameraTrack())
+        o = await pc.createOffer()
+        await pc.setLocalDescription(o)
+        n = len(pc.localDescription.sdp)
+        await pc.close()
+        return n
+    n = asyncio.run(offer())
+    av.VideoFrame.from_ndarray(np.zeros((72, 128, 3), np.uint8), format="rgb24").to_ndarray(format="rgb24")
+    return f"livekit video ok, Decart model {models.realtime('lucy-2.1').name}, fal WebRTC offer ok ({n} bytes)"
 
 
 def _check_window() -> str:

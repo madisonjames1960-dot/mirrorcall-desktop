@@ -7,7 +7,8 @@ datas += [("mirrorcall/_vendor/decart/LICENSE", "mirrorcall/_vendor/decart")]
 # Full Look: LiveKit's native video library (livekit/rtc/resources/livekit_ffi.dll)
 datas += collect_data_files("livekit", includes=["**/*.dll", "**/*.so", "**/*.dylib", "**/*.h", "**/*.md"])
 binaries = collect_dynamic_libs("mediapipe") + collect_dynamic_libs("sounddevice") + collect_dynamic_libs("onnxruntime")
-binaries += collect_dynamic_libs("livekit")
+binaries += collect_dynamic_libs("livekit") + collect_dynamic_libs("av") + collect_dynamic_libs("pylibsrtp")
+binaries += collect_dynamic_libs("google_crc32c")
 
 a = Analysis(
     ["launcher.py"],
@@ -22,7 +23,10 @@ a = Analysis(
         "sounddevice", "_sounddevice_data",
         "onnxruntime",                                        # Face Swap on the laptop
         "pydantic", "aiofiles", "websockets", "tenacity",       # Full Look (Decart)
-    ] + collect_submodules("livekit") + collect_submodules("mirrorcall._vendor.decart"),
+        "fal_client", "msgpack", "httpx", "httpx_sse", "asyncstdlib",          # Full Look via fal.ai
+    ] + collect_submodules("livekit") + collect_submodules("mirrorcall._vendor.decart")
+      + collect_submodules("aiortc") + collect_submodules("aioice") + collect_submodules("av")
+      + collect_submodules("pylibsrtp") + collect_submodules("pyee"),
     excludes=["tkinter", "jax", "jaxlib", "PySide6.QtWebEngineCore",
               "PySide6.QtWebEngineWidgets", "PySide6.Qt3DCore", "PySide6.QtQuick", "PySide6.QtQml"],
     noarchive=False,

@@ -39,3 +39,5 @@ the user from the facefusion-assets releases; they are InsightFace models for NO
 
 Full Look itself runs on Decart's servers under Decart's own terms of service, paid per second from the user's
 own Decart account.
+| fal-client 1.1.0 (Full Look via fal.ai) | Apache 2.0 | Free for personal and commercial use |
+| aiortc 1.17.2 + PyAV 19.1.0 (Full Look WebRTC video) | BSD-3-Clause / BSD-3-Clause (PyAV bundles FFmpeg, LGPL) | Free to use; FFmpeg under LGPL |

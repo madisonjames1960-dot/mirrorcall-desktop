@@ -202,7 +202,7 @@ def test_full_look(key: Optional[str] = None, seconds: float = 6.0, backend_fact
         return EngineTest(name, False, 0.0, f"Failed during the test: {e}"), last
     eng.close()
     if first is None:
-        return EngineTest(name, False, 0.0, "Decart connected but sent no pictures back."), None
+        return EngineTest(name, False, 0.0, "Connected, but no pictures came back."), None
     if got < FULL_PASS_FPS:
         return EngineTest(name, False, got, f"Too slow from here: {got:.0f} pictures/s (needs {FULL_PASS_FPS}). "
                                             "Try a stronger internet connection."), last

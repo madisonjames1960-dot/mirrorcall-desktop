@@ -1,8 +1,8 @@
 """Full Look: the reference photo takes over your whole look - face, hair, head and body - live.
 
-It sends your webcam to Decart's realtime model "Lucy" with your photo as the character reference.
-Decart's servers redraw every picture: the result is the person in the photo doing your movements.
-You pay Decart per second of use, from your own Decart account (API key).
+It sends your webcam to a rented live "whole look" model (Decart's Lucy - through fal.ai or Decart
+directly) with your photo as the character reference. The servers redraw every picture: the result is
+the person in the photo doing your movements. You pay per second from your own account (API key).
 
 Network part: Decart's own (MIT-licensed) connector, kept in mirrorcall/_vendor/decart, over LiveKit
 (WebRTC). Everything Decart-specific sits in DecartBackend, so tests can use a stand-in.
@@ -10,12 +10,14 @@ Network part: Decart's own (MIT-licensed) connector, kept in mirrorcall/_vendor/
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 import threading
 import time
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Callable, Dict, Optional
 
 import cv2
 import numpy as np
@@ -30,44 +32,120 @@ PROMPT = "Substitute the character in the video with the person in the reference
 SEND_W, SEND_H = 1280, 720            # what Decart expects (16:9)
 CONNECT_WAIT_S = 40
 STALL_S = 6
-KEY_FILE = "decart_key.txt"
+KEY_FILE = "decart_key.txt"            # older versions
+STORE_FILE = "full_look.json"           # {"platform": "fal", "keys": {"fal": "...", "decart": "..."}}
 
 
-# ---------- the user's Decart API key (kept on this computer only) ----------
-def key_path(root: Optional[Path] = None) -> Path:
+# ---------- platforms (plug-ins) ----------
+# Each platform that rents a live "whole look" model is one entry here plus one small backend class with
+# start(timeout) / send(rgb) / close() and the on_frame/on_tick/on_state/on_error callbacks.
+# Adding a new platform later = add a backend + one entry; the rest of MirrorCall stays the same.
+@dataclass(frozen=True)
+class Platform:
+    id: str
+    title: str
+    key_page: str
+    price: str
+    backend: Callable[[], type]
+
+
+PLATFORMS: Dict[str, Platform] = {
+    "fal": Platform("fal", "fal.ai - Decart Lucy 2.6", "https://fal.ai/dashboard/keys",
+                    "about $0.02 per second (fal.ai price)", lambda: _fal_backend()),
+    "decart": Platform("decart", "Decart - Lucy 2.1 (direct)", "https://platform.decart.ai",
+                       "billed per second by Decart", lambda: DecartBackend),
+}
+DEFAULT_PLATFORM = "fal"
+
+
+def _fal_backend():
+    from .fal_lucy import FalLucyBackend
+    return FalLucyBackend
+
+
+# ---------- the user's API keys (kept on this computer only) ----------
+def store_path(root: Optional[Path] = None) -> Path:
+    return (root or data_dir()) / STORE_FILE
+
+
+def key_path(root: Optional[Path] = None) -> Path:          # old single-key file (Decart), still read
     return (root or data_dir()) / KEY_FILE
 
 
-def load_key(root: Optional[Path] = None) -> Optional[str]:
-    env = os.environ.get("DECART_API_KEY", "").strip()
-    if env:
-        return env
-    p = key_path(root)
+def _read_store(root: Optional[Path] = None) -> dict:
     try:
-        k = p.read_text(encoding="utf-8").strip()
-        return k or None
+        d = json.loads(store_path(root).read_text(encoding="utf-8"))
+        if isinstance(d, dict):
+            d.setdefault("keys", {})
+            return d
+    except (OSError, ValueError):
+        pass
+    d = {"platform": DEFAULT_PLATFORM, "keys": {}}
+    try:                                                     # move an older Decart key over
+        old = key_path(root).read_text(encoding="utf-8").strip()
+        if old:
+            d["keys"]["decart"] = old
+            d["platform"] = "decart"
     except OSError:
-        return None
+        pass
+    return d
 
 
-def save_key(key: str, root: Optional[Path] = None) -> None:
-    key = (key or "").strip()
-    if not key or any(c.isspace() for c in key) or len(key) < 10:
-        raise ValueError("This does not look like a Decart API key.")
-    p = key_path(root)
+def _write_store(d: dict, root: Optional[Path] = None) -> None:
+    p = store_path(root)
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(key, encoding="utf-8")
+    p.write_text(json.dumps(d), encoding="utf-8")
     try:
         os.chmod(p, 0o600)
     except OSError:
         pass
 
 
-def forget_key(root: Optional[Path] = None) -> None:
-    try:
-        key_path(root).unlink()
-    except OSError:
-        pass
+def current_platform(root: Optional[Path] = None) -> str:
+    env = os.environ.get("MIRRORCALL_FULLLOOK_PLATFORM", "").strip()
+    if env in PLATFORMS:
+        return env
+    p = _read_store(root).get("platform", DEFAULT_PLATFORM)
+    return p if p in PLATFORMS else DEFAULT_PLATFORM
+
+
+def set_platform(platform: str, root: Optional[Path] = None) -> None:
+    if platform not in PLATFORMS:
+        raise ValueError(f"Unknown platform: {platform}")
+    d = _read_store(root)
+    d["platform"] = platform
+    _write_store(d, root)
+
+
+def load_key(root: Optional[Path] = None, platform: Optional[str] = None) -> Optional[str]:
+    platform = platform or current_platform(root)
+    env = os.environ.get(f"{platform.upper()}_API_KEY", "").strip()
+    if env:
+        return env
+    k = (_read_store(root).get("keys", {}).get(platform) or "").strip()
+    return k or None
+
+
+def save_key(key: str, root: Optional[Path] = None, platform: Optional[str] = None) -> None:
+    key = (key or "").strip()
+    if not key or any(c.isspace() for c in key) or len(key) < 10:
+        raise ValueError("This does not look like an API key.")
+    platform = platform or current_platform(root)
+    d = _read_store(root)
+    d["keys"][platform] = key
+    _write_store(d, root)
+
+
+def forget_key(root: Optional[Path] = None, platform: Optional[str] = None) -> None:
+    platform = platform or current_platform(root)
+    d = _read_store(root)
+    d["keys"].pop(platform, None)
+    _write_store(d, root)
+    if platform == "decart":
+        try:
+            key_path(root).unlink()
+        except OSError:
+            pass
 
 
 def reference_jpeg(rgb: np.ndarray, landmarks=None) -> bytes:
@@ -252,14 +330,22 @@ class FullLookEngine(TwinEngine):
             import livekit.rtc  # noqa: F401
         except Exception:
             return "Full Look needs the livekit package (run install.bat again)."
-        if not load_key():
-            return "Add your Decart API key on the Upgrades page to use Full Look."
+        plat = current_platform()
+        if plat == "fal":
+            try:
+                import aiortc  # noqa: F401
+                import fal_client  # noqa: F401
+            except Exception:
+                return "Full Look (fal.ai) needs the aiortc and fal-client packages (run install.bat again)."
+        if not load_key(platform=plat):
+            return "Add your API key on the Upgrades page to use Full Look."
         return None
 
     def __init__(self, quality: str = "medium", key: Optional[str] = None,
-                 backend_factory: Optional[Callable[..., object]] = None):
-        self.key = key if key is not None else load_key()
-        self._factory = backend_factory or DecartBackend
+                 backend_factory: Optional[Callable[..., object]] = None, platform: Optional[str] = None):
+        self.platform = platform or current_platform()
+        self.key = key if key is not None else load_key(platform=self.platform)
+        self._factory = backend_factory or PLATFORMS[self.platform].backend()
         self.backend = None
         self._last: Optional[np.ndarray] = None
         self._waiting = _card("Connecting to Full Look...")
@@ -296,7 +382,8 @@ class FullLookEngine(TwinEngine):
     # --- engine interface ---
     def load_reference(self, rgb, landmarks) -> None:
         if not self.key:
-            raise EngineUnavailable("Add your Decart API key on the Upgrades page to use Full Look.")
+            raise EngineUnavailable(f"Add your {PLATFORMS[self.platform].title.split(' - ')[0]} API key on the "
+                                    "Upgrades page to use Full Look.")
         ref = reference_jpeg(rgb, landmarks)
         self.backend = self._factory(self.key, ref, self._on_frame, self._on_tick, self._on_state, self._on_error)
         self._t_start = time.time()

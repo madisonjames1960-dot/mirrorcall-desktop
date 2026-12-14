@@ -218,3 +218,10 @@ reference; Decart redraws every picture - face, hair, head and body - as that pe
 - If Decart or the internet drops: "Reconnecting Full Look..." and it reconnects by itself - the real camera
   picture is never shown.
 - The result is AI-generated: it can look slightly different from a camera picture.
+
+### Full Look platforms (plug-ins)
+
+Upgrades -> Full Look -> **Platform**: *fal.ai - Decart Lucy 2.6* (default) or *Decart - Lucy 2.1 (direct)*.
+Each platform keeps its own key (stored in `full_look.json` in the MirrorCall data folder) and must pass its
+own test. A new platform is added in code as one small backend class (start / send / close) plus one entry
+in `PLATFORMS` (`mirrorcall/engines/full_look.py`) - the rest of the app stays the same.

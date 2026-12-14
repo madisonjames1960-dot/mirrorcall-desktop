@@ -111,15 +111,30 @@ class UpgradesPage(QWidget):
         # ---- Full Look (Decart): the photo takes over the whole look ----
         g6 = QGroupBox("Full Look - the photo takes over your whole look (face, hair, head, body)")
         l6 = QVBoxLayout(g6)
-        l6.addWidget(label("Runs on Decart's servers: your webcam is redrawn live as the person in your photo, "
-                           "doing your movements. Paid per second from your own Decart account "
-                           "(platform.decart.ai - new accounts get free test credits). Needs good internet. "
-                           "The look is AI-generated, so it can look slightly different from a camera picture. "
-                           "Personal use: your own photo, a made-up face, or someone who agreed."))
+        l6.addWidget(label("Runs on a rented live AI service: your webcam is redrawn live as the person in your "
+                           "photo, doing your movements. Paid per second from your own account on that service. "
+                           "Needs good internet. The look is AI-generated, so it can look slightly different "
+                           "from a camera picture. Personal use: your own photo, a made-up face, or someone "
+                           "who agreed."))
+        from ..engines import full_look as _fl
+        prow = QHBoxLayout()
+        prow.addWidget(label("Platform:"))
+        self.platform_box = QComboBox()
+        self._platform_ids = list(_fl.PLATFORMS)
+        for pid in self._platform_ids:
+            self.platform_box.addItem(_fl.PLATFORMS[pid].title)
+        cur = _fl.current_platform()
+        self.platform_box.setCurrentIndex(self._platform_ids.index(cur) if cur in self._platform_ids else 0)
+        self.platform_box.currentIndexChanged.connect(self.platform_changed)
+        prow.addWidget(self.platform_box, 1)
+        l6.addLayout(prow)
+        self.platform_lbl = label("", "muted")
+        self.platform_lbl.setOpenExternalLinks(True)
+        l6.addWidget(self.platform_lbl)
         krow = QHBoxLayout()
         self.decart_edit = QLineEdit()
         self.decart_edit.setEchoMode(QLineEdit.EchoMode.Password)
-        self.decart_edit.setPlaceholderText("Paste your Decart API key")
+        self.decart_edit.setPlaceholderText("Paste your API key")
         self.decart_save = QPushButton("Save and test")
         self.decart_save.clicked.connect(self.save_decart_key)
         self.decart_forget = QPushButton("Remove key")
@@ -144,7 +159,7 @@ class UpgradesPage(QWidget):
         urow.addWidget(label("Use in calls:"))
         self.look_box = QComboBox()
         self.look_box.addItem("Face Swap - your face replaced (cheaper)")
-        self.look_box.addItem("Full Look - the whole look from the photo (Decart, paid per second)")
+        self.look_box.addItem("Full Look - the whole look from the photo (paid per second)")
         self.look_box.setCurrentIndex(1 if getattr(st.settings, "look_mode", "swap") == "full" else 0)
         self.look_box.currentIndexChanged.connect(self.look_mode_changed)
         urow.addWidget(self.look_box, 1)
@@ -251,15 +266,19 @@ class UpgradesPage(QWidget):
 
     def _refresh_full(self) -> None:
         from ..engines import full_look
+        plat = full_look.PLATFORMS[full_look.current_platform()]
+        name = plat.title.split(" - ")[0]
+        self.platform_lbl.setText(f"Get a key: <a href='{plat.key_page}'>{plat.key_page}</a> - price: {plat.price}. "
+                                  "The key is kept only on this computer.")
         has_key = full_look.load_key() is not None
         self.decart_forget.setVisible(has_key)
         self.full_test_btn.setVisible(has_key)
-        self.decart_edit.setPlaceholderText("Decart API key saved - paste a new one to replace it" if has_key
-                                            else "Paste your Decart API key")
+        self.decart_edit.setPlaceholderText(f"{name} API key saved - paste a new one to replace it" if has_key
+                                            else f"Paste your {name} API key")
         if self._full_testing is None:
             t = upgrades.saved_tests(self.st.settings).get("full_look")
             if not has_key:
-                self.full_lbl.setText("No Decart key yet.")
+                self.full_lbl.setText(f"No {name} key yet.")
             elif t:
                 self.full_lbl.setText(_c(("Last test: " + t.get("message", "")), GOOD if t.get("ok") else WARN))
             else:
@@ -482,13 +501,28 @@ class UpgradesPage(QWidget):
         self.decart_edit.clear()
         self.run_full_test()
 
-    def forget_decart_key(self):
-        from ..engines import full_look
-        full_look.forget_key()
+    def _forget_full_test(self):
         tests = upgrades.saved_tests(self.st.settings)
         tests.pop("full_look", None)
         self.st.settings.extra = dict(self.st.settings.extra or {})
         self.st.settings.extra["engine_tests"] = tests
+
+    def platform_changed(self, i: int):
+        from ..engines import full_look
+        full_look.set_platform(self._platform_ids[i])
+        self._forget_full_test()                      # a new platform must pass its own test
+        self.st.settings.look_mode = "swap"
+        self.st.settings.save()
+        self.look_box.blockSignals(True)
+        self.look_box.setCurrentIndex(0)
+        self.look_box.blockSignals(False)
+        self.full_pic.hide()
+        self.refresh()
+
+    def forget_decart_key(self):
+        from ..engines import full_look
+        full_look.forget_key()
+        self._forget_full_test()
         self.st.settings.look_mode = "swap"
         self.st.settings.save()
         self.look_box.blockSignals(True)
@@ -503,7 +537,7 @@ class UpgradesPage(QWidget):
         prof = self.st.active_profile()
         ref = (prof[1], prof[2]) if prof is not None else None      # your chosen photo (else a sample)
         self._full_result = None
-        self.full_lbl.setText("Testing Full Look with Decart... (about 10 seconds)")
+        self.full_lbl.setText("Testing Full Look... (about 10-20 seconds)")
         self.full_test_btn.setEnabled(False)
 
         def work():

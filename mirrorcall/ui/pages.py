@@ -644,7 +644,7 @@ class LivePage(QWidget):
             s = eng.stats
             used = s.get("billed_s", 0)
             return (f"<br>Full Look: {s.get('fps', 0)} pictures/s | used this session: {used // 60} min "
-                    f"{used % 60} s (paid per second on your Decart account)")
+                    f"{used % 60} s (paid per second on your account)")
         st = getattr(eng, "stats", None) if name in ("cloud_face", "cloud_swap") else None
         if not st:
             return ""

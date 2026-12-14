@@ -15,3 +15,8 @@ pydantic==2.14.4  # Full Look: Decart's connector (kept in mirrorcall/_vendor/de
 aiofiles==25.1.0  # Full Look: Decart's connector
 websockets==17.4  # Full Look: Decart's connector
 tenacity==9.2.1  # Full Look: Decart's connector
+fal-client==1.1.0  # Full Look via fal.ai (realtime channel)
+aiortc==1.17.2  # Full Look via fal.ai (WebRTC video)
+av==19.1.0  # video frames for aiortc
+msgpack==1.2.4  # fal realtime messages
+httpx==0.29.0  # fal-client

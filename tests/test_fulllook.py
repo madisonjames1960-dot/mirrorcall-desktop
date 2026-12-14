@@ -72,6 +72,7 @@ def _fresh(monkeypatch, tmp_path):
     FakeDecart.fps = 25
     monkeypatch.setattr(full_look, "DecartBackend", FakeDecart)
     monkeypatch.setenv("DECART_API_KEY", "test-key-1234567890")
+    monkeypatch.setenv("MIRRORCALL_FULLLOOK_PLATFORM", "decart")       # tests below that use fal say so
     yield
 
 
@@ -187,6 +188,8 @@ def test_choice_in_settings_and_page(monkeypatch, tmp_path):
     app = QApplication.instance() or QApplication([])
     monkeypatch.delenv("DECART_API_KEY", raising=False)
     monkeypatch.setattr(full_look, "key_path", lambda root=None: tmp_path / "decart_key.txt")
+    monkeypatch.setattr(full_look, "store_path", lambda root=None: tmp_path / "full_look.json")
+    monkeypatch.setenv("MIRRORCALL_FULLLOOK_PLATFORM", "decart")
     cloud.forget_code()
     st = AppState()
     st._gpus = []
@@ -197,6 +200,7 @@ def test_choice_in_settings_and_page(monkeypatch, tmp_path):
     page.show()
     try:
         assert page.full_lbl.text() == "No Decart key yet." and not page.look_box.model().item(1).isEnabled()
+        assert "platform.decart.ai" in page.platform_lbl.text()
         page.decart_edit.setText("dk_test_abcdefghijklmnop")
         page.decart_save.click()                       # saves the key and runs the test
         t0 = time.time()
@@ -212,6 +216,10 @@ def test_choice_in_settings_and_page(monkeypatch, tmp_path):
         assert st.settings.look_mode == "swap" and st.chosen_engine() != "full_look"
         page.decart_forget.click()
         assert full_look.load_key() is None and not page.look_box.model().item(1).isEnabled()
+        monkeypatch.delenv("MIRRORCALL_FULLLOOK_PLATFORM")
+        page.platform_box.setCurrentIndex(page._platform_ids.index("fal"))   # switch platform
+        assert full_look.current_platform() == "fal" and "fal.ai/dashboard/keys" in page.platform_lbl.text()
+        assert page.full_lbl.text() == "No fal.ai key yet." and st.settings.look_mode == "swap"
     finally:
         page.close()
         (st.settings.extra or {}).pop("engine_tests", None)
@@ -297,3 +305,208 @@ def test_real_connector_reports_a_bad_key_simply():
     finally:
         b.close()
         srv.stop()
+
+
+# ---------- fal.ai plug-in: real WebRTC video against a local stand-in for fal + Decart ----------
+class FakeFal:
+    """Speaks fal's realtime steps (token, msgpack WebSocket, iceservers/offer/answer) and runs a real
+    WebRTC peer (aiortc) that sends back each webcam picture redrawn (tinted + the reference photo)."""
+
+    def __init__(self, reject_key=False, no_credits=False):
+        from aiohttp import web
+        s = socket.socket(); s.bind(("127.0.0.1", 0)); self.port = s.getsockname()[1]; s.close()
+        self.reject, self.no_credits = reject_key, no_credits
+        self.first = None
+        self.got_offer = False
+        self.frames_in = 0
+        self.loop = asyncio.new_event_loop()
+        self.pcs = []
+        app = web.Application()
+        app.router.add_post("/tokens/", self.token)
+        app.router.add_get("/decart/lucy-2-6/realtime", self.ws)
+        self.runner = web.AppRunner(app)
+
+        def run():
+            asyncio.set_event_loop(self.loop)
+            self.loop.run_until_complete(self.runner.setup())
+            self.loop.run_until_complete(web.TCPSite(self.runner, "127.0.0.1", self.port).start())
+            self.loop.run_forever()
+        threading.Thread(target=run, daemon=True).start()
+        time.sleep(0.5)
+
+    async def token(self, request):
+        from aiohttp import web
+        if self.reject or request.headers.get("Authorization") != "Key fal_test_key_1234567890":
+            return web.json_response({"detail": "Unauthorized"}, status=401)
+        body = await request.json()
+        assert body["allowed_apps"] == ["lucy-2-6"]
+        return web.json_response({"token": "jwt123"})
+
+    async def ws(self, request):
+        import msgpack
+        from aiohttp import web
+        from aiortc import MediaStreamTrack, RTCPeerConnection, RTCSessionDescription
+        assert request.query.get("fal_jwt_token") == "jwt123"
+        ws = web.WebSocketResponse()
+        await ws.prepare(request)
+        fake = self
+
+        class Redraw(MediaStreamTrack):
+            kind = "video"
+
+            def __init__(self, src, ref):
+                super().__init__()
+                self.src, self.ref = src, ref
+
+            async def recv(self):
+                import av
+                f = await self.src.recv()
+                fake.frames_in += 1
+                img = f.to_ndarray(format="rgb24")
+                out = (img.astype(np.float32) * 0.6 + np.array([90, 20, 120]) * 0.4).astype(np.uint8)
+                r = cv2.resize(self.ref, (160, 160))
+                out[20:180, 20:180] = r
+                nf = av.VideoFrame.from_ndarray(out, format="rgb24")
+                nf.pts, nf.time_base = f.pts, f.time_base
+                return nf
+        pc = None
+        async for msg in ws:
+            m = msgpack.unpackb(msg.data, raw=False)
+            if self.first is None:
+                self.first = m
+                if self.no_credits:
+                    await ws.send_bytes(msgpack.packb({"type": "error", "error": "Account locked: insufficient balance"}))
+                    continue
+                ref_b64 = m["reference_image_url"].split(",", 1)[1]
+                ref = cv2.cvtColor(cv2.imdecode(np.frombuffer(base64.b64decode(ref_b64), np.uint8), 1),
+                                   cv2.COLOR_BGR2RGB)
+                await ws.send_bytes(msgpack.packb({"type": "set_image_ack", "success": True}))
+                await ws.send_bytes(msgpack.packb({"type": "iceservers", "iceservers": []}))
+            elif m.get("type") == "offer":
+                self.got_offer = True
+                pc = RTCPeerConnection()
+                self.pcs.append(pc)
+
+                @pc.on("track")
+                def on_track(track):
+                    pc.addTrack(Redraw(track, ref))
+                await pc.setRemoteDescription(RTCSessionDescription(sdp=m["sdp"], type="offer"))
+                ans = await pc.createAnswer()
+                await pc.setLocalDescription(ans)
+                await ws.send_bytes(msgpack.packb({"type": "answer", "sdp": pc.localDescription.sdp}))
+                await ws.send_bytes(msgpack.packb({"type": "generation_started"}))
+        if pc is not None:
+            await pc.close()
+        return ws
+
+    def stop(self):
+        async def down():
+            for pc in self.pcs:
+                await pc.close()
+            await self.runner.cleanup()
+        try:
+            asyncio.run_coroutine_threadsafe(down(), self.loop).result(timeout=5)
+        except Exception:
+            pass
+        self.loop.call_soon_threadsafe(self.loop.stop)
+
+
+@pytest.fixture
+def fal_server(monkeypatch):
+    import fal_client.client as fc
+    srv = FakeFal()
+    monkeypatch.setattr(fc, "REST_URL", f"http://127.0.0.1:{srv.port}")
+    monkeypatch.setattr(fc, "REALTIME_URL_FORMAT", f"ws://127.0.0.1:{srv.port}/")
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1,localhost")
+    monkeypatch.setenv("no_proxy", "127.0.0.1,localhost")
+    for v in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"):
+        monkeypatch.delenv(v, raising=False)
+    yield srv
+    srv.stop()
+
+
+def test_fal_plugin_real_webrtc_video(fal_server):
+    """Our fal plug-in end to end: token -> realtime socket -> reference photo -> WebRTC offer/answer ->
+    webcam video goes out, redrawn video comes back (real WebRTC, on this machine)."""
+    from mirrorcall.engines.fal_lucy import FalLucyBackend
+    img, lm = _face()
+    ref = full_look.reference_jpeg(img, lm)
+    got = []
+    errs = []
+    b = FalLucyBackend("fal_test_key_1234567890", ref, got.append, lambda s: None, lambda s: None, errs.append)
+    b.start(timeout=20)
+    cam = full_look.fit_16x9(img)
+    t0 = time.time()
+    while len(got) < 15 and time.time() - t0 < 20:
+        b.send(cam)
+        time.sleep(0.04)
+    b.close()
+    from mirrorcall.engines import fal_lucy
+    assert fal_server.first["prompt"] == fal_lucy.PROMPT
+    assert fal_server.first["reference_image_url"].startswith("data:image/jpeg;base64,")
+    assert fal_server.got_offer and fal_server.frames_in > 10
+    assert len(got) >= 15, (len(got), errs)
+    out = got[-1]
+    assert out.shape[1] == 1280 and out.shape[0] == 720
+    # it really is the redrawn picture: tinted, with the reference photo in the corner
+    corner = cv2.resize(cv2.cvtColor(cv2.imdecode(np.frombuffer(ref, np.uint8), 1), cv2.COLOR_BGR2RGB), (160, 160))
+    assert np.abs(out[20:180, 20:180].astype(int) - corner.astype(int)).mean() < 25
+
+
+def test_fal_plugin_in_a_live_call(fal_server, monkeypatch):
+    """Full Look on the fal platform inside the real pipeline (the app as used)."""
+    monkeypatch.setattr(full_look, "DecartBackend", DecartBackend)        # not the stand-in: real plug-ins
+    monkeypatch.setenv("MIRRORCALL_FULLLOOK_PLATFORM", "fal")
+    monkeypatch.setenv("FAL_API_KEY", "fal_test_key_1234567890")
+    img, lm = _face()
+    p = _pipeline(img, lm)
+    p.start()
+    t0 = time.time()
+    while time.time() - t0 < 20 and (p._engine is None or getattr(p._engine, "name", "") != "full_look"
+                                       or p._engine.stats["frames"] < 30):
+        time.sleep(0.5)
+    st = p.stats
+    estats = dict(p._engine.stats) if getattr(p._engine, "name", "") == "full_look" else {}
+    out, _, _ = p.latest()
+    p.stop()
+    assert st.error is None and st.engine == "full_look", (st.error, st.notice)
+    assert estats.get("frames", 0) >= 30 and estats.get("billed_s", 0) >= 1, estats
+    assert out is not None
+
+
+def test_fal_plugin_bad_key_and_no_credits(monkeypatch):
+    import fal_client.client as fc
+    from mirrorcall.engines.fal_lucy import FalLucyBackend
+    for v in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"):
+        monkeypatch.delenv(v, raising=False)
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1,localhost")
+    img, lm = _face()
+    ref = full_look.reference_jpeg(img, lm)
+    for kwargs, key, words in (({"reject_key": True}, "fal_wrong_key_1234567890", "API key"),
+                               ({"no_credits": True}, "fal_test_key_1234567890", "credits")):
+        srv = FakeFal(**kwargs)
+        monkeypatch.setattr(fc, "REST_URL", f"http://127.0.0.1:{srv.port}")
+        monkeypatch.setattr(fc, "REALTIME_URL_FORMAT", f"ws://127.0.0.1:{srv.port}/")
+        try:
+            b = FalLucyBackend(key, ref, lambda f: None, lambda s: None, lambda s: None, lambda e: None)
+            with pytest.raises(EngineUnavailable, match=words):
+                b.start(timeout=15)
+        finally:
+            srv.stop()
+
+
+def test_platforms_keep_their_own_keys(tmp_path, monkeypatch):
+    monkeypatch.delenv("DECART_API_KEY", raising=False)
+    monkeypatch.delenv("FAL_API_KEY", raising=False)
+    monkeypatch.delenv("MIRRORCALL_FULLLOOK_PLATFORM", raising=False)
+    (tmp_path / "decart_key.txt").write_text("dk_old_abcdefghijklmnop")      # an older version's key
+    assert full_look.current_platform(tmp_path) == "decart"                  # moved over, still used
+    assert full_look.load_key(tmp_path) == "dk_old_abcdefghijklmnop"
+    full_look.set_platform("fal", tmp_path)
+    assert full_look.load_key(tmp_path) is None
+    full_look.save_key("fal_key_abcdefghijklmnop", tmp_path)
+    assert full_look.load_key(tmp_path) == "fal_key_abcdefghijklmnop"
+    assert full_look.load_key(tmp_path, platform="decart") == "dk_old_abcdefghijklmnop"
+    full_look.forget_key(tmp_path)
+    assert full_look.load_key(tmp_path) is None and full_look.load_key(tmp_path, platform="decart")
+    assert set(full_look.PLATFORMS) >= {"fal", "decart"}
