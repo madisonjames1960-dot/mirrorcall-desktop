@@ -463,7 +463,7 @@ def test_fal_plugin_in_a_live_call(fal_server, monkeypatch):
     p.start()
     t0 = time.time()
     while time.time() - t0 < 20 and (p._engine is None or getattr(p._engine, "name", "") != "full_look"
-                                       or p._engine.stats["frames"] < 30):
+                                       or p._engine.stats["frames"] < 30 or p._engine.stats["billed_s"] < 1):
         time.sleep(0.5)
     st = p.stats
     estats = dict(p._engine.stats) if getattr(p._engine, "name", "") == "full_look" else {}
