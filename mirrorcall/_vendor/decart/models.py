@@ -1,0 +1,353 @@
+import warnings
+from typing import Any, Literal, Optional, Generic, TypeVar
+from pydantic import BaseModel, Field, ConfigDict, model_validator
+from .errors import ModelNotFoundError
+from .types import FileInput
+
+RealTimeModels = Literal[
+    # Canonical names
+    "lucy-2.1",
+    "lucy-2.5",
+    "lucy-2.6",
+    "lucy-vton-3.5",
+    "lucy-vton-3.6",
+    "lucy-restyle-2",
+    # Latest aliases (server-side resolution)
+    "lucy-latest",
+    "lucy-vton-latest",
+    "lucy-restyle-latest",
+]
+VideoModels = Literal[
+    # Canonical names
+    "lucy-2.1",
+    "lucy-2.5",
+    "lucy-2.6",
+    "lucy-vton-3.5",
+    "lucy-vton-3.6",
+    "lucy-restyle-2",
+    # Latest aliases (server-side resolution)
+    "lucy-latest",
+    "lucy-vton-latest",
+    "lucy-restyle-latest",
+    # Deprecated / alias names
+    "lucy-restyle-v2v",
+]
+Model = Literal[RealTimeModels, VideoModels]
+
+RealtimeSpeed = Literal["fast"]
+"""Realtime speed tier. ``"fast"`` serves the session from a higher-compute tier
+for lower latency and higher throughput; omit it (the default) for standard mode."""
+
+MODEL_ALIASES: dict[str, str] = {
+    # Video aliases
+    "lucy-restyle-v2v": "lucy-restyle-2",
+}
+
+_warned_aliases: set[str] = set()
+
+
+def _warn_deprecated(model: str) -> None:
+    canonical = MODEL_ALIASES.get(model)
+    if canonical and model not in _warned_aliases:
+        _warned_aliases.add(model)
+        warnings.warn(
+            f'Model "{model}" is deprecated. Use "{canonical}" instead. '
+            f"See https://docs.platform.decart.ai/models for details.",
+            DeprecationWarning,
+            stacklevel=3,
+        )
+
+
+_warned_unsupported_speeds: set[tuple[str, str]] = set()
+
+
+def _warn_unsupported_speed(model: "ModelDefinition[Any]", speed: str) -> None:
+    """Warn once per (model, speed) when a realtime speed tier the model does not
+    advertise is requested. The option is still sent; the server ignores it for
+    models without the tier."""
+    if speed in model.supported_speeds:
+        return
+    key = (model.name, speed)
+    if key in _warned_unsupported_speeds:
+        return
+    _warned_unsupported_speeds.add(key)
+    warnings.warn(
+        f'Model "{model.name}" does not support speed="{speed}"; the option is ignored by the '
+        "server for this model. Fast mode is currently available for lucy-2.6 / lucy-latest, "
+        "lucy-2.5, lucy-vton-3.5, and lucy-vton-3.6 / lucy-vton-latest only. "
+        "See https://docs.platform.decart.ai/models "
+        "for details.",
+        UserWarning,
+        stacklevel=3,
+    )
+
+
+# Type variable for model name
+ModelT = TypeVar("ModelT", bound=str)
+
+
+class DecartBaseModel(BaseModel):
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
+
+class ModelDefinition(DecartBaseModel, Generic[ModelT]):
+    name: ModelT
+    url_path: str
+    fps: int = Field(ge=1)
+    width: int = Field(ge=1)
+    height: int = Field(ge=1)
+    input_schema: Optional[type[BaseModel]] = None
+    supported_speeds: tuple[RealtimeSpeed, ...] = ()
+    """Realtime speed tiers this model advertises (empty for standard mode only)."""
+
+
+# Type aliases for model definitions that support specific APIs
+VideoModelDefinition = ModelDefinition[VideoModels]
+"""Type alias for model definitions that support queue processing (queue API)."""
+
+RealTimeModelDefinition = ModelDefinition[RealTimeModels]
+"""Type alias for model definitions that support realtime streaming."""
+
+CustomModelDefinition = ModelDefinition[str]
+"""Type alias for model definitions with arbitrary (non-registry) model names."""
+
+
+class VideoRestyleInput(DecartBaseModel):
+    """Input for lucy-restyle-v2v model.
+
+    Must provide either `prompt` OR `reference_image`, but not both.
+    `enhance_prompt` is only valid when using `prompt`, not `reference_image`.
+    """
+
+    prompt: Optional[str] = Field(default=None, min_length=1, max_length=1000)
+    reference_image: Optional[FileInput] = None
+    data: FileInput
+    seed: Optional[int] = None
+    resolution: Optional[str] = None
+    enhance_prompt: Optional[bool] = None
+
+    @model_validator(mode="after")
+    def validate_prompt_or_reference_image(self) -> "VideoRestyleInput":
+        has_prompt = self.prompt is not None
+        has_reference_image = self.reference_image is not None
+
+        if has_prompt == has_reference_image:
+            raise ValueError("Must provide either 'prompt' or 'reference_image', but not both")
+
+        if has_reference_image and self.enhance_prompt is not None:
+            raise ValueError(
+                "'enhance_prompt' is only valid when using 'prompt', not 'reference_image'"
+            )
+
+        return self
+
+
+class VideoEdit2Input(DecartBaseModel):
+    """Input for Lucy 2.1 video editing models.
+
+    Prompt is required but can be an empty string.
+    Optional reference_image can also be provided.
+    """
+
+    prompt: str = Field(..., max_length=1000)
+    reference_image: Optional[FileInput] = None
+    data: FileInput
+    seed: Optional[int] = None
+    resolution: Optional[str] = None
+    enhance_prompt: Optional[bool] = None
+
+
+_MODELS = {
+    "realtime": {
+        # Canonical names
+        "lucy-2.1": ModelDefinition(
+            name="lucy-2.1",
+            url_path="/v1/stream",
+            fps=30,
+            width=1280,
+            height=720,
+        ),
+        "lucy-2.5": ModelDefinition(
+            name="lucy-2.5",
+            url_path="/v1/stream",
+            fps=30,
+            width=1280,
+            height=720,
+            supported_speeds=("fast",),
+        ),
+        "lucy-2.6": ModelDefinition(
+            name="lucy-2.6",
+            url_path="/v1/stream",
+            fps=30,
+            width=1280,
+            height=720,
+            supported_speeds=("fast",),
+        ),
+        "lucy-restyle-2": ModelDefinition(
+            name="lucy-restyle-2",
+            url_path="/v1/stream",
+            fps=30,
+            width=1280,
+            height=704,
+        ),
+        # Latest aliases (server-side resolution)
+        "lucy-latest": ModelDefinition(
+            name="lucy-latest",
+            url_path="/v1/stream",
+            fps=30,
+            width=1280,
+            height=720,
+            supported_speeds=("fast",),
+        ),
+        # Server-side alias currently resolves to lucy-vton-3.6.
+        "lucy-vton-latest": ModelDefinition(
+            name="lucy-vton-latest",
+            url_path="/v1/stream",
+            fps=30,
+            width=1280,
+            height=720,
+            supported_speeds=("fast",),
+        ),
+        "lucy-vton-3.5": ModelDefinition(
+            name="lucy-vton-3.5",
+            url_path="/v1/stream",
+            fps=30,
+            width=1280,
+            height=720,
+            supported_speeds=("fast",),
+        ),
+        "lucy-vton-3.6": ModelDefinition(
+            name="lucy-vton-3.6",
+            url_path="/v1/stream",
+            fps=30,
+            width=1280,
+            height=720,
+            supported_speeds=("fast",),
+        ),
+        "lucy-restyle-latest": ModelDefinition(
+            name="lucy-restyle-latest",
+            url_path="/v1/stream",
+            fps=30,
+            width=1280,
+            height=704,
+        ),
+    },
+    "video": {
+        # Canonical names
+        "lucy-2.1": ModelDefinition(
+            name="lucy-2.1",
+            url_path="/v1/jobs/lucy-2.1",
+            fps=20,
+            width=1280,
+            height=720,
+            input_schema=VideoEdit2Input,
+        ),
+        "lucy-2.5": ModelDefinition(
+            name="lucy-2.5",
+            url_path="/v1/jobs/lucy-2.5",
+            fps=20,
+            width=1280,
+            height=720,
+            input_schema=VideoEdit2Input,
+        ),
+        "lucy-2.6": ModelDefinition(
+            name="lucy-2.6",
+            url_path="/v1/jobs/lucy-2.6",
+            fps=20,
+            width=1280,
+            height=720,
+            input_schema=VideoEdit2Input,
+        ),
+        "lucy-vton-3.5": ModelDefinition(
+            name="lucy-vton-3.5",
+            url_path="/v1/jobs/lucy-vton-3.5",
+            fps=20,
+            width=1280,
+            height=720,
+            input_schema=VideoEdit2Input,
+        ),
+        "lucy-vton-3.6": ModelDefinition(
+            name="lucy-vton-3.6",
+            url_path="/v1/jobs/lucy-vton-3.6",
+            fps=20,
+            width=1280,
+            height=720,
+            input_schema=VideoEdit2Input,
+        ),
+        "lucy-restyle-2": ModelDefinition(
+            name="lucy-restyle-2",
+            url_path="/v1/jobs/lucy-restyle-2",
+            fps=22,
+            width=1280,
+            height=704,
+            input_schema=VideoRestyleInput,
+        ),
+        # Latest aliases (server-side resolution)
+        "lucy-latest": ModelDefinition(
+            name="lucy-latest",
+            url_path="/v1/jobs/lucy-latest",
+            fps=20,
+            width=1280,
+            height=720,
+            input_schema=VideoEdit2Input,
+        ),
+        # Server-side alias currently resolves to lucy-vton-3.6.
+        "lucy-vton-latest": ModelDefinition(
+            name="lucy-vton-latest",
+            url_path="/v1/jobs/lucy-vton-latest",
+            fps=20,
+            width=1280,
+            height=720,
+            input_schema=VideoEdit2Input,
+        ),
+        "lucy-restyle-latest": ModelDefinition(
+            name="lucy-restyle-latest",
+            url_path="/v1/jobs/lucy-restyle-latest",
+            fps=22,
+            width=1280,
+            height=704,
+            input_schema=VideoRestyleInput,
+        ),
+        # Deprecated names
+        "lucy-restyle-v2v": ModelDefinition(
+            name="lucy-restyle-v2v",
+            url_path="/v1/jobs/lucy-restyle-v2v",
+            fps=22,
+            width=1280,
+            height=704,
+            input_schema=VideoRestyleInput,
+        ),
+    },
+}
+
+
+class Models:
+    @staticmethod
+    def realtime(model: RealTimeModels) -> RealTimeModelDefinition:
+        """Get a realtime model definition for WebRTC streaming."""
+        _warn_deprecated(model)
+        try:
+            return _MODELS["realtime"][model]  # type: ignore[return-value]
+        except KeyError:
+            raise ModelNotFoundError(model)
+
+    @staticmethod
+    def video(model: VideoModels) -> VideoModelDefinition:
+        """
+        Get a video model definition.
+        Video models only support the queue API.
+
+        Available models:
+            - "lucy-2.1" - Video editing (newer, higher quality)
+            - "lucy-2.5" - Video editing
+            - "lucy-2.6" - Video editing (latest generation)
+            - "lucy-restyle-2" - Video restyling with prompt or reference image
+        """
+        _warn_deprecated(model)
+        try:
+            return _MODELS["video"][model]  # type: ignore[return-value]
+        except KeyError:
+            raise ModelNotFoundError(model)
+
+
+models = Models()

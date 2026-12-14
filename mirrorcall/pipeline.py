@@ -416,7 +416,7 @@ class Pipeline:
 
     # ----- Face Swap only: hold + reconnect -----
     def _swap_only_for(self, name: str) -> bool:
-        return bool(getattr(self.cfg, "swap_only", False)) and name in ("cloud_swap", "local_swap")
+        return bool(getattr(self.cfg, "swap_only", False)) and name in ("cloud_swap", "local_swap", "full_look")
 
     def _hold(self, failed: str, notice: str, text: str = "Reconnecting Face Swap..."):
         """Show the last swapped picture (dimmed) with a message, and reconnect in the background."""
@@ -424,6 +424,10 @@ class Pipeline:
         self._engine_name = "hold"
         self.stats.engine = "hold"
         self.stats.notice = notice
+        if failed == "full_look":
+            text = text.replace("Face Swap", "Full Look")
+            notice = notice.replace("Face Swap", "Full Look")
+            self.stats.notice = notice
         eng = HoldEngine(self._last_good, text)
         threading.Thread(target=self._reconnect, args=(failed,), daemon=True, name="face-swap-reconnect").start()
         return eng
@@ -464,6 +468,8 @@ class Pipeline:
     def _setup_body(self) -> None:
         c = self.cfg
         if self._body is not None or not getattr(self._engine, "real_scene", False) or self._engine_name == "hold":
+            return
+        if not getattr(self._engine, "style_body", True):      # Full Look redraws the whole person itself
             return
         if not getattr(c, "skin_match", False):
             return

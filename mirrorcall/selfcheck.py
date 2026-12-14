@@ -44,6 +44,39 @@ def _check_face_tracking() -> str:
     return f"{len(lm)} face points found"
 
 
+def _check_body_tracking() -> str:
+    """Skin match needs MediaPipe Pose (body points + outline) inside the built app."""
+    from . import body
+    from .benchmark import sample_face
+
+    st = body.BodyStyler()
+    try:
+        st.process(sample_face())
+        if not st.found:
+            raise RuntimeError("No body found in the sample photo")
+    finally:
+        st.close()
+    return "body tracking works"
+
+
+def _check_full_look_parts() -> str:
+    """Full Look needs LiveKit's native video library and Decart's connector inside the built app."""
+    import asyncio
+
+    import numpy as np
+    from livekit import rtc
+    from ._vendor.decart import models
+    from ._vendor.decart.realtime import RealtimeClient  # noqa: F401
+
+    async def make() -> None:
+        src = rtc.VideoSource(1280, 720)
+        rtc.LocalVideoTrack.create_video_track("check", src)
+        img = np.zeros((720, 1280, 4), np.uint8)
+        src.capture_frame(rtc.VideoFrame(1280, 720, rtc.VideoBufferType.RGBA, img.tobytes()))
+    asyncio.run(make())
+    return f"livekit video ok, Decart model {models.realtime('lucy-2.1').name}"
+
+
 def _check_window() -> str:
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     from PySide6.QtWidgets import QApplication, QLabel
@@ -127,6 +160,8 @@ CHECKS: list[tuple[str, Callable[[], str]]] = [
     ("imports", _check_imports),
     ("assets", _check_assets),
     ("face_tracking", _check_face_tracking),
+    ("body_tracking", _check_body_tracking),
+    ("full_look_parts", _check_full_look_parts),
     ("window", _check_window),
 ]
 

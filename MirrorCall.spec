@@ -1,9 +1,13 @@
 # PyInstaller build recipe for MirrorCall.exe  (run build.bat on Windows)
-from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs
+from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs, collect_submodules
 
 datas = collect_data_files("mediapipe", includes=["**/*.tflite", "**/*.binarypb", "**/*.txt", "**/*.pbtxt"])
 datas += [("mirrorcall/assets", "mirrorcall/assets"), ("README.md", "."), ("LICENSES.md", ".")]
+datas += [("mirrorcall/_vendor/decart/LICENSE", "mirrorcall/_vendor/decart")]
+# Full Look: LiveKit's native video library (livekit/rtc/resources/livekit_ffi.dll)
+datas += collect_data_files("livekit", includes=["**/*.dll", "**/*.so", "**/*.dylib", "**/*.h", "**/*.md"])
 binaries = collect_dynamic_libs("mediapipe") + collect_dynamic_libs("sounddevice") + collect_dynamic_libs("onnxruntime")
+binaries += collect_dynamic_libs("livekit")
 
 a = Analysis(
     ["launcher.py"],
@@ -17,7 +21,8 @@ a = Analysis(
         "scipy.spatial._qhull", "scipy.signal",
         "sounddevice", "_sounddevice_data",
         "onnxruntime",                                        # Face Swap on the laptop
-    ],
+        "pydantic", "aiofiles", "websockets", "tenacity",       # Full Look (Decart)
+    ] + collect_submodules("livekit") + collect_submodules("mirrorcall._vendor.decart"),
     excludes=["tkinter", "jax", "jaxlib", "PySide6.QtWebEngineCore",
               "PySide6.QtWebEngineWidgets", "PySide6.Qt3DCore", "PySide6.QtQuick", "PySide6.QtQml"],
     noarchive=False,

@@ -149,6 +149,66 @@ def saved_tests(settings) -> Dict[str, dict]:
     return dict((settings.extra or {}).get("engine_tests", {}))
 
 
+FULL_PASS_FPS = 12
+
+
+def test_full_look(key: Optional[str] = None, seconds: float = 6.0, backend_factory=None,
+                   reference=None) -> tuple:
+    """Connect to Decart with the photo, send a few seconds of the sample video, measure it.
+    Returns (EngineTest, last picture or None) - the picture shows the person what Full Look made."""
+    from .benchmark import driver_frames, sample_face
+    from . import tracking
+    from .engines import EngineParams, EngineUnavailable
+    from .engines.full_look import FullLookEngine
+    name = FullLookEngine.name
+    try:
+        if reference is None:
+            img = sample_face()
+            reference = (img, tracking.detect_once(img))
+        cam = sample_face()
+        frames = list(driver_frames(cam, 40))
+        eng = FullLookEngine(key=key, backend_factory=backend_factory)
+        eng.load_reference(*reference)
+    except EngineUnavailable as e:
+        return EngineTest(name, False, 0.0, str(e)), None
+    except Exception as e:
+        return EngineTest(name, False, 0.0, f"Could not start: {e}"), None
+    last = None
+    try:
+        p = EngineParams()
+        t0 = time.perf_counter()
+        first = None
+        i = 0
+        while time.perf_counter() - t0 < seconds + 10:
+            eng.feed_camera(frames[i % len(frames)], None)
+            out = eng.render(None, p)
+            if eng.stats["frames"] > 0:
+                last = out
+                if first is None:
+                    first = time.perf_counter()
+                elif time.perf_counter() - first >= seconds:
+                    break
+            i += 1
+            time.sleep(1 / 30)
+        st = eng.stats
+        span = (time.perf_counter() - first) if first else 0
+        got = st["frames"] / span if span > 0.5 else 0.0
+        wait = (first - t0) if first else None
+    except EngineUnavailable as e:
+        eng.close()
+        return EngineTest(name, False, 0.0, str(e)), last
+    except Exception as e:
+        eng.close()
+        return EngineTest(name, False, 0.0, f"Failed during the test: {e}"), last
+    eng.close()
+    if first is None:
+        return EngineTest(name, False, 0.0, "Decart connected but sent no pictures back."), None
+    if got < FULL_PASS_FPS:
+        return EngineTest(name, False, got, f"Too slow from here: {got:.0f} pictures/s (needs {FULL_PASS_FPS}). "
+                                            "Try a stronger internet connection."), last
+    return EngineTest(name, True, got, f"Works: {got:.0f} pictures/s; first picture after {wait:.1f} s."), last
+
+
 def save_test(settings, result: EngineTest, gpu_name: str = "") -> None:
     tests = saved_tests(settings)
     d = result.to_dict()
@@ -180,6 +240,8 @@ def swap_engine(settings, current_gpu: str = "") -> Optional[str]:
     """Face Swap only: the cloud Face Swap when it passed its test, else the laptop Face Swap,
     else None (not set up yet). The laptop wins when its tick box is on."""
     usable = usable_engines(settings, current_gpu)
+    if getattr(settings, "look_mode", "swap") == "full" and "full_look" in usable:
+        return "full_look"
     if "local_swap" in usable and getattr(settings, "local_swap_test", False):
         return "local_swap"
     if "cloud_swap" in usable:

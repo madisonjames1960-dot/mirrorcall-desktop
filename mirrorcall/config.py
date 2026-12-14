@@ -23,6 +23,7 @@ class Settings:
     show_pro_upgrade: bool = False
     cloud_mode: str = "face"                  # face = photo comes alive | swap = your body, new face
     face_swap_only: bool = True               # this build is a Face Swap app (Standard twin etc. hidden)
+    look_mode: str = "swap"                   # "swap" = Face Swap, "full" = Full Look (Decart, whole look)
     skin_match: bool = True                   # Face Swap: neck, arms and hands match the reference photo's skin
     swap_high_quality: bool = True            # Face Swap: sharper swap + face sharpener
     swap_keep_mouth: bool = False             # Face Swap: show my real mouth (teeth, tongue)

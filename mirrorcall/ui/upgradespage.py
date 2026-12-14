@@ -14,8 +14,8 @@ from PySide6.QtCore import QTimer, QUrl
 from PySide6.QtGui import QDesktopServices
 import datetime
 
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QGroupBox, QHBoxLayout, QLineEdit, QPushButton, QVBoxLayout,
-                               QWidget)
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QPushButton,
+                               QVBoxLayout, QWidget)
 
 from .. import cloud, faceswap, upgrades
 from ..engines import ENGINES
@@ -107,6 +107,53 @@ class UpgradesPage(QWidget):
         l5.addWidget(label("The face's lighting is matched to your room automatically. Body skin colour: "
                            "Twin Studio. Changes apply to the next session."))
         lay.addWidget(g5)
+
+        # ---- Full Look (Decart): the photo takes over the whole look ----
+        g6 = QGroupBox("Full Look - the photo takes over your whole look (face, hair, head, body)")
+        l6 = QVBoxLayout(g6)
+        l6.addWidget(label("Runs on Decart's servers: your webcam is redrawn live as the person in your photo, "
+                           "doing your movements. Paid per second from your own Decart account "
+                           "(platform.decart.ai - new accounts get free test credits). Needs good internet. "
+                           "The look is AI-generated, so it can look slightly different from a camera picture. "
+                           "Personal use: your own photo, a made-up face, or someone who agreed."))
+        krow = QHBoxLayout()
+        self.decart_edit = QLineEdit()
+        self.decart_edit.setEchoMode(QLineEdit.EchoMode.Password)
+        self.decart_edit.setPlaceholderText("Paste your Decart API key")
+        self.decart_save = QPushButton("Save and test")
+        self.decart_save.clicked.connect(self.save_decart_key)
+        self.decart_forget = QPushButton("Remove key")
+        self.decart_forget.clicked.connect(self.forget_decart_key)
+        krow.addWidget(self.decart_edit, 1)
+        krow.addWidget(self.decart_save)
+        krow.addWidget(self.decart_forget)
+        l6.addLayout(krow)
+        trow = QHBoxLayout()
+        self.full_test_btn = QPushButton("Test Full Look (about 10 seconds)")
+        self.full_test_btn.clicked.connect(self.run_full_test)
+        trow.addWidget(self.full_test_btn)
+        trow.addStretch()
+        l6.addLayout(trow)
+        self.full_lbl = label("")
+        l6.addWidget(self.full_lbl)
+        self.full_pic = QLabel()
+        self.full_pic.setFixedSize(320, 180)
+        self.full_pic.hide()
+        l6.addWidget(self.full_pic)
+        urow = QHBoxLayout()
+        urow.addWidget(label("Use in calls:"))
+        self.look_box = QComboBox()
+        self.look_box.addItem("Face Swap - your face replaced (cheaper)")
+        self.look_box.addItem("Full Look - the whole look from the photo (Decart, paid per second)")
+        self.look_box.setCurrentIndex(1 if getattr(st.settings, "look_mode", "swap") == "full" else 0)
+        self.look_box.currentIndexChanged.connect(self.look_mode_changed)
+        urow.addWidget(self.look_box, 1)
+        l6.addLayout(urow)
+        lay.addWidget(g6)
+        self._full_testing = None
+        self._full_result = None
+        self.full_timer = QTimer(self)
+        self.full_timer.timeout.connect(self._poll_full_test)
         self._dl = None            # (progress 0..1, error or None, done)
         self._speed = None         # (running, result text)
         self.local_timer = QTimer(self)
@@ -202,7 +249,31 @@ class UpgradesPage(QWidget):
         t = upgrades.saved_tests(self.st.settings).get("liveportrait")
         return t if t and t.get("gpu", "") == self.st.gpu_key else None
 
+    def _refresh_full(self) -> None:
+        from ..engines import full_look
+        has_key = full_look.load_key() is not None
+        self.decart_forget.setVisible(has_key)
+        self.full_test_btn.setVisible(has_key)
+        self.decart_edit.setPlaceholderText("Decart API key saved - paste a new one to replace it" if has_key
+                                            else "Paste your Decart API key")
+        if self._full_testing is None:
+            t = upgrades.saved_tests(self.st.settings).get("full_look")
+            if not has_key:
+                self.full_lbl.setText("No Decart key yet.")
+            elif t:
+                self.full_lbl.setText(_c(("Last test: " + t.get("message", "")), GOOD if t.get("ok") else WARN))
+            else:
+                self.full_lbl.setText("Key saved. Click Test Full Look.")
+        ok = "full_look" in upgrades.usable_engines(self.st.settings, self.st.gpu_key)
+        self.look_box.model().item(1).setEnabled(ok)
+        if not ok and self.look_box.currentIndex() == 1:
+            self.look_box.blockSignals(True)
+            self.look_box.setCurrentIndex(0)
+            self.look_box.blockSignals(False)
+
     def refresh(self, recheck: bool = False) -> None:
+        if hasattr(self, "look_box"):
+            self._refresh_full()
         if recheck:
             self.pro = self.st.pro_check(refresh=True)
         st, pro = self.st, self.pro
@@ -399,6 +470,73 @@ class UpgradesPage(QWidget):
             self.local_timer.stop()
             self.refresh()
             self.on_change()
+
+    # ----- Full Look -----
+    def save_decart_key(self):
+        from ..engines import full_look
+        try:
+            full_look.save_key(self.decart_edit.text())
+        except ValueError as e:
+            self.full_lbl.setText(_c(str(e), WARN))
+            return
+        self.decart_edit.clear()
+        self.run_full_test()
+
+    def forget_decart_key(self):
+        from ..engines import full_look
+        full_look.forget_key()
+        tests = upgrades.saved_tests(self.st.settings)
+        tests.pop("full_look", None)
+        self.st.settings.extra = dict(self.st.settings.extra or {})
+        self.st.settings.extra["engine_tests"] = tests
+        self.st.settings.look_mode = "swap"
+        self.st.settings.save()
+        self.look_box.blockSignals(True)
+        self.look_box.setCurrentIndex(0)
+        self.look_box.blockSignals(False)
+        self.full_pic.hide()
+        self.refresh()
+
+    def run_full_test(self):
+        if self._full_testing is not None:
+            return
+        prof = self.st.active_profile()
+        ref = (prof[1], prof[2]) if prof is not None else None      # your chosen photo (else a sample)
+        self._full_result = None
+        self.full_lbl.setText("Testing Full Look with Decart... (about 10 seconds)")
+        self.full_test_btn.setEnabled(False)
+
+        def work():
+            try:
+                self._full_result = upgrades.test_full_look(reference=ref)
+            except Exception as e:
+                self._full_result = (upgrades.EngineTest("full_look", False, 0.0, f"Test failed: {e}"), None)
+        self._full_testing = threading.Thread(target=work, daemon=True)
+        self._full_testing.start()
+        self.full_timer.start(200)
+
+    def _poll_full_test(self):
+        if self._full_result is None:
+            return
+        self.full_timer.stop()
+        self._full_testing = None
+        self.full_test_btn.setEnabled(True)
+        res, pic = self._full_result
+        upgrades.save_test(self.st.settings, res, "")
+        if res.ok and self.look_box.currentIndex() == 0:
+            self.look_box.setCurrentIndex(1)          # passed: use it (saves look_mode)
+        self.st.settings.save()
+        self.full_lbl.setText(_c(res.message, GOOD if res.ok else WARN))
+        if pic is not None:
+            from .widgets import to_pixmap
+            self.full_pic.setPixmap(to_pixmap(pic, 320, 180))
+            self.full_pic.show()
+        self.refresh()
+
+    def look_mode_changed(self, i: int):
+        self.st.settings.look_mode = "full" if i == 1 else "swap"
+        self.st.settings.save()
+        self.refresh()
 
     def look_changed(self, *_):
         self.st.settings.swap_high_quality = self.hq_check.isChecked()

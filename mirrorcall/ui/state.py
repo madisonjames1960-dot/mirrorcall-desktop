@@ -126,7 +126,7 @@ class AppState:
         engine = self.chosen_engine()
         if engine is None:
             return ("Face Swap is not set up yet. Open Upgrades: download the free laptop files, "
-                    "or add your cloud access code.")
+                    "add your cloud access code, or add your Decart key for Full Look.")
         self.stop_session()
         s = self.settings
         cfg = PipelineConfig(camera_index=s.camera_index, fps=s.fps,

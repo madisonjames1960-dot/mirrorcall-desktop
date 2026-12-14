@@ -205,3 +205,16 @@ move - with the face from your reference photo. (The older twin modes are kept i
 - **If Face Swap drops**: the last swapped picture is shown dimmed with "Reconnecting Face Swap..." and it
   reconnects by itself - the real face is never shown.
 - The skin step runs in its own thread (about 60 ms per picture on a 2-core test machine).
+
+## Full Look (Decart) - the photo takes over the whole look
+
+Upgrades -> **Full Look**: paste your own Decart API key (platform.decart.ai; new accounts get free test
+credits) -> **Save and test** (about 10 seconds; shows a real picture and the speed) -> **Use in calls: Full
+Look**. Your webcam is sent to Decart's realtime model (Lucy 2.1) with your face photo as the character
+reference; Decart redraws every picture - face, hair, head and body - as that person doing your movements.
+
+- Paid per second on your Decart account; the Live page shows the seconds used in the session.
+- The key is stored only on this computer (`decart_key.txt` in the MirrorCall data folder).
+- If Decart or the internet drops: "Reconnecting Full Look..." and it reconnects by itself - the real camera
+  picture is never shown.
+- The result is AI-generated: it can look slightly different from a camera picture.

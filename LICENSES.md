@@ -33,3 +33,9 @@ is for personal use; commercial use needs a licence from InsightFace (contact@in
 Face Swap test on the laptop (optional download, never shipped inside MirrorCall): onnxruntime (MIT),
 onnx (Apache-2.0). The model files inswapper_128.onnx and arcface_w600k_r50.onnx are downloaded by
 the user from the facefusion-assets releases; they are InsightFace models for NON-COMMERCIAL use only.
+
+| Decart Python SDK 0.3.0 (Full Look connector, kept in `mirrorcall/_vendor/decart`) | MIT | Free for personal and commercial use (licence file included) |
+| LiveKit Python SDK 1.0.0 (Full Look live video) | Apache 2.0 | Free for personal and commercial use |
+
+Full Look itself runs on Decart's servers under Decart's own terms of service, paid per second from the user's
+own Decart account.
