@@ -81,6 +81,9 @@ class Crashy(TintSwap):
         self.n = 0
         self.fail_after = 25 if Crashy.made == 1 else None
 
+    def load_reference(self, rgb, lm):
+        if Crashy.made > 1:
+            time.sleep(1.0)              # reconnecting takes a moment (a real server takes seconds)
     def render(self, lm, params):
         self.n += 1
         if self.fail_after is not None and self.n > self.fail_after:
