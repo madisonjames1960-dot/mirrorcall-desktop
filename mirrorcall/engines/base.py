@@ -1,7 +1,7 @@
-"""Plug-in interface for twin engines.
+"""Plug-in interface for the engines (Face Swap and Full Look).
 
-Every engine gets the reference photo once, then live face landmarks every frame,
-and returns an image. New engines (e.g. LivePortrait on a GPU) only need to implement this.
+Every engine gets the reference photo once, then the webcam picture and face points every frame,
+and returns the picture to show.
 """
 from __future__ import annotations
 
@@ -14,10 +14,7 @@ import numpy as np
 
 @dataclass
 class EngineParams:
-    expression_gain: float = 1.0
-    head_motion_gain: float = 1.0
-    max_deform: float = 0.18
-    animate_face: bool = True
+    """Per-frame options for an engine (none are needed today; kept so engines share one interface)."""
 
 
 class EngineUnavailable(RuntimeError):
@@ -28,8 +25,9 @@ class TwinEngine(ABC):
     name: str = "base"
     title: str = "Base"
     description: str = ""
-    needs_gpu: bool = False
-    rank: int = 0            # higher = better quality; auto mode picks the best proven engine
+    needs_test: bool = False   # only used after a real connection test passes
+    wants_camera: bool = False  # gets the webcam picture every frame (feed_camera)
+    real_scene: bool = False    # the output is your real room (Face Swap / Full Look)
 
     @classmethod
     def availability(cls) -> Optional[str]:

@@ -1,4 +1,4 @@
-# Cloud Face server (runs on the GPU machine). LivePortrait's own requirements are installed by setup_runpod.sh.
+# Cloud Face Swap server (runs on the GPU machine). onnxruntime-gpu is installed by setup_runpod.sh.
 aiohttp==3.14.5
 opencv-python-headless>=4.8
 numpy<2

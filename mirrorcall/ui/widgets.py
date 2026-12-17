@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import numpy as np
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QImage, QPixmap
+from PySide6.QtGui import QColor, QImage, QPalette, QPixmap
 from PySide6.QtWidgets import QFrame, QLabel, QSizePolicy, QVBoxLayout
 
 STYLE = """
@@ -37,7 +37,48 @@ QSlider::handle:horizontal { background: #4F6BFF; width: 16px; margin: -6px 0; b
 QLabel#video { background: #07080C; border: 1px solid #252B3D; border-radius: 10px; }
 QScrollArea { border: none; background: transparent; }
 QTextBrowser { background: #171B27; border: 1px solid #252B3D; border-radius: 10px; padding: 8px; }
+QComboBox::drop-down { border: none; width: 22px; }
+QComboBox QAbstractItemView { background: #1A1E2B; color: #E6E8EE; border: 1px solid #343C55;
+    selection-background-color: #2A3150; selection-color: #FFFFFF; outline: none; padding: 4px; }
+QListWidget { background: #1A1E2B; border: 1px solid #343C55; border-radius: 8px; }
+QListWidget::item:selected { background: #2A3150; color: #FFFFFF; }
+QMenu { background: #1A1E2B; border: 1px solid #343C55; padding: 4px; }
+QMenu::item { padding: 6px 18px; }
+QMenu::item:selected { background: #2A3150; color: #FFFFFF; }
+QToolTip { background: #1A1E2B; color: #E6E8EE; border: 1px solid #343C55; padding: 4px; }
+QDialog, QMessageBox, QInputDialog, QProgressDialog, QFileDialog { background: #151823; }
+QProgressBar { background: #1A1E2B; border: 1px solid #343C55; border-radius: 6px; text-align: center; }
+QProgressBar::chunk { background: #4F6BFF; border-radius: 6px; }
+QGroupBox { border: 1px solid #252B3D; border-radius: 10px; margin-top: 14px; padding-top: 10px; }
+QGroupBox::title { subcontrol-origin: margin; left: 12px; padding: 0 4px; color: #FFFFFF; }
+QScrollBar:vertical { background: #0F1117; width: 10px; margin: 0; }
+QScrollBar::handle:vertical { background: #2A3046; border-radius: 5px; min-height: 30px; }
+QScrollBar::add-line, QScrollBar::sub-line { height: 0; width: 0; }
 """
+
+
+def apply_theme(app) -> None:
+    """Dark look everywhere, including drop-down lists, menus and pop-up boxes.
+
+    Windows draws those with its own white background unless the app sets a dark palette,
+    which made light text hard to read on white."""
+    app.setStyle("Fusion")
+    pal = QPalette()
+    dark, base, alt = QColor("#151823"), QColor("#1A1E2B"), QColor("#252B3D")
+    text, muted = QColor("#E6E8EE"), QColor("#5D6476")
+    for role, col in [(QPalette.ColorRole.Window, dark), (QPalette.ColorRole.WindowText, text),
+                      (QPalette.ColorRole.Base, base), (QPalette.ColorRole.AlternateBase, alt),
+                      (QPalette.ColorRole.Text, text), (QPalette.ColorRole.Button, alt),
+                      (QPalette.ColorRole.ButtonText, text), (QPalette.ColorRole.ToolTipBase, base),
+                      (QPalette.ColorRole.ToolTipText, text), (QPalette.ColorRole.PlaceholderText, QColor("#8B92A5")),
+                      (QPalette.ColorRole.Highlight, QColor("#2A3150")),
+                      (QPalette.ColorRole.HighlightedText, QColor("#FFFFFF")),
+                      (QPalette.ColorRole.Link, QColor("#8FA2FF"))]:
+        pal.setColor(role, col)
+    for role in (QPalette.ColorRole.Text, QPalette.ColorRole.WindowText, QPalette.ColorRole.ButtonText):
+        pal.setColor(QPalette.ColorGroup.Disabled, role, muted)
+    app.setPalette(pal)
+    app.setStyleSheet(STYLE)
 
 
 def to_pixmap(rgb: np.ndarray, max_w: int, max_h: int) -> QPixmap:

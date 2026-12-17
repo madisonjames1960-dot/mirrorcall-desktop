@@ -24,8 +24,8 @@ class FakeDecart:
     fps = 25
     alive = True                       # set False to simulate Decart / the internet dropping
 
-    def __init__(self, api_key, ref_jpeg, on_frame, on_tick, on_state, on_error):
-        self.key, self.ref = api_key, ref_jpeg
+    def __init__(self, api_key, ref_jpeg, on_frame, on_tick, on_state, on_error, model=None):
+        self.key, self.ref, self.model = api_key, ref_jpeg, model
         self.on_frame, self.on_tick, self.on_state, self.on_error = on_frame, on_tick, on_state, on_error
         self.latest = None
         self.received = 0
@@ -77,7 +77,7 @@ def _fresh(monkeypatch, tmp_path):
 
 
 def _face():
-    from mirrorcall.benchmark import sample_face
+    from mirrorcall.samples import sample_face
     from mirrorcall import tracking
     img = sample_face()
     return img, tracking.detect_once(img)
@@ -109,8 +109,7 @@ def test_reference_photo_is_head_and_shoulders_and_big_enough():
 def _pipeline(img, lm, engine="full_look"):
     from mirrorcall.pipeline import Pipeline, PipelineConfig
     from test_pipeline_ui import FakeCamera
-    cfg = PipelineConfig(fps=20, virtual_camera=False, quality="medium")
-    cfg.swap_only = True
+    cfg = PipelineConfig(fps=20, virtual_camera=False)
     cfg.skin_match = True
     return Pipeline(cfg, img, lm, engine_name=engine, source_factory=lambda: FakeCamera(img))
 
@@ -193,7 +192,6 @@ def test_choice_in_settings_and_page(monkeypatch, tmp_path):
     cloud.forget_code()
     st = AppState()
     st._gpus = []
-    st.settings.face_swap_only = True
     st.settings.look_mode = "swap"
     (st.settings.extra or {}).pop("engine_tests", None)
     page = UpgradesPage(st, lambda: None)
@@ -220,6 +218,10 @@ def test_choice_in_settings_and_page(monkeypatch, tmp_path):
         page.platform_box.setCurrentIndex(page._platform_ids.index("fal"))   # switch platform
         assert full_look.current_platform() == "fal" and "fal.ai/dashboard/keys" in page.platform_lbl.text()
         assert page.full_lbl.text() == "No fal.ai key yet." and st.settings.look_mode == "swap"
+        fal_models = [page.model_box.itemData(i) for i in range(page.model_box.count())]
+        assert fal_models == [m for m, _ in full_look.PLATFORMS["fal"].models]          # fal's own models
+        page.platform_box.setCurrentIndex(page._platform_ids.index("decart"))
+        assert page.model_box.currentData() == "lucy-2.6"                             # newest by default
     finally:
         page.close()
         (st.settings.extra or {}).pop("engine_tests", None)
@@ -284,7 +286,7 @@ def test_real_connector_sends_photo_and_prompt_to_decart():
     try:
         with pytest.raises(EngineUnavailable):          # no video server here - it stops after the handshake
             b.start(timeout=25)
-        assert srv.query["api_key"] == "dk_test_abcdefghijklmnop" and srv.query["model"] == "lucy-2.1"
+        assert srv.query["api_key"] == "dk_test_abcdefghijklmnop" and srv.query["model"] == full_look.MODEL == "lucy-2.6"
         kinds = [m.get("type") for m in srv.seen]
         assert "livekit_join" in kinds and "set_image" in kinds
         msg = next(m for m in srv.seen if m.get("type") == "set_image")
@@ -510,3 +512,65 @@ def test_platforms_keep_their_own_keys(tmp_path, monkeypatch):
     full_look.forget_key(tmp_path)
     assert full_look.load_key(tmp_path) is None and full_look.load_key(tmp_path, platform="decart")
     assert set(full_look.PLATFORMS) >= {"fal", "decart"}
+
+
+# ---------- model choice ----------
+def test_each_platform_keeps_its_own_model(tmp_path, monkeypatch):
+    monkeypatch.delenv("MIRRORCALL_FULLLOOK_PLATFORM", raising=False)
+    monkeypatch.delenv("MIRRORCALL_FULLLOOK_MODEL", raising=False)
+    full_look.set_platform("decart", tmp_path)
+    assert full_look.current_model(tmp_path) == "lucy-2.6"                      # newest by default
+    full_look.set_model("lucy-2.5", tmp_path)
+    assert full_look.current_model(tmp_path) == "lucy-2.5"
+    with pytest.raises(ValueError):
+        full_look.set_model("lucy-2-6", tmp_path)                               # fal's name, not Decart's
+    with pytest.raises(ValueError):
+        full_look.set_model("../../etc", tmp_path)
+    full_look.set_platform("fal", tmp_path)
+    assert full_look.current_model(tmp_path) == full_look.PLATFORMS["fal"].default_model
+    full_look.set_platform("decart", tmp_path)
+    assert full_look.current_model(tmp_path) == "lucy-2.5"                      # still remembered
+    monkeypatch.setenv("MIRRORCALL_FULLLOOK_MODEL", "lucy-2.1")
+    assert full_look.current_model(tmp_path) == "lucy-2.1"                      # override for testing
+
+
+def test_chosen_model_reaches_the_platform(monkeypatch):
+    monkeypatch.setenv("MIRRORCALL_FULLLOOK_MODEL", "lucy-2.5")
+    img, lm = _face()
+    eng = FullLookEngine()
+    eng.load_reference(img, lm)
+    try:
+        assert FakeDecart.instances[-1].model == "lucy-2.5"
+    finally:
+        eng.close()
+
+
+def test_changing_model_on_the_page_asks_for_a_new_test(monkeypatch, tmp_path):
+    from PySide6.QtWidgets import QApplication
+    from mirrorcall.ui.state import AppState
+    from mirrorcall.ui.upgradespage import UpgradesPage
+    app = QApplication.instance() or QApplication([])
+    monkeypatch.setattr(full_look, "key_path", lambda root=None: tmp_path / "decart_key.txt")
+    monkeypatch.setattr(full_look, "store_path", lambda root=None: tmp_path / "full_look.json")
+    monkeypatch.delenv("MIRRORCALL_FULLLOOK_PLATFORM", raising=False)
+    full_look.set_platform("decart")
+    st = AppState()
+    st._gpus = []
+    res, _ = upgrades.test_full_look(seconds=1.5)
+    assert res.ok, res.message
+    upgrades.save_test(st.settings, res, "")
+    st.settings.look_mode = "full"
+    page = UpgradesPage(st, lambda: None)
+    page.show()
+    try:
+        assert st.chosen_engine() == "full_look"
+        page.model_box.setCurrentIndex(page.model_box.findData("lucy-2.5"))
+        app.processEvents()
+        assert full_look.current_model() == "lucy-2.5"
+        assert "full_look" not in upgrades.saved_tests(st.settings)          # must be tested again
+        assert st.settings.look_mode == "swap" and st.chosen_engine() != "full_look"
+    finally:
+        page.close()
+        (st.settings.extra or {}).pop("engine_tests", None)
+        st.settings.look_mode = "swap"
+        st.settings.save()

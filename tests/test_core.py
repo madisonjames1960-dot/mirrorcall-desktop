@@ -182,27 +182,30 @@ def test_disclosure_tag_custom_and_never_blank(face):
     assert xs.min() > 1280 * 0.6 and ys.max() < 720 * 0.15  # small, top-right corner only
 
 
-def test_side_photos_saved_encrypted_and_removed(tmp_path, face, turn_face):
-    from mirrorcall.profiles import check_side_photo, MAX_SIDE_PHOTOS
+def test_old_settings_from_earlier_versions_are_cleaned(tmp_path):
+    """Settings saved by versions with the Standard/Pro/Cloud Face twins load cleanly: their
+    old options are dropped, their old engine tests are forgotten, the Face Swap ones stay."""
+    p = tmp_path / "s.json"
+    p.write_text(json.dumps({
+        "fps": 24, "quality": "high", "face_swap_only": True, "cloud_mode": "face", "expression_gain": 1.2,
+        "match_room_light": True, "look_mode": "weird",
+        "engine_tests": {"liveportrait": {"ok": True}, "cloud_face": {"ok": True}, "cloud_swap": {"ok": True}}}))
+    s = Settings.load(p)
+    assert s.fps == 24 and s.look_mode == "swap"
+    for old in ("quality", "face_swap_only", "cloud_mode", "expression_gain", "match_room_light"):
+        assert not hasattr(s, old) and old not in s.extra, old
+    from mirrorcall import upgrades
+    assert set(upgrades.saved_tests(s)) == {"cloud_swap"}
+    s.save(p)
+    assert "face_swap_only" not in json.loads(p.read_text())
+
+
+def test_export_keeps_side_photos_saved_by_older_versions(tmp_path, face):
     img, lm = face
     pm = ProfileManager(root=tmp_path)
     pid = pm.create("Me", img, lm, ConsentRecord("Me", "ok", time.time(), True, "t"))
-    # a front photo is refused as a side photo; a turned head is accepted
-    assert not check_side_photo(img, lm).ok
-    side_img, _ = turn_face(25)
-    chk = check_side_photo(side_img, lm)
-    assert chk.ok, chk.problems
-    assert pm.add_side_photo(pid, side_img, chk.landmarks) == 1
-    assert pm.add_side_photo(pid, turn_face(-25)[0], turn_face(-25)[1]) == 2
-    with pytest.raises(ValueError):
-        pm.add_side_photo(pid, side_img, chk.landmarks)          # max 2
-    assert pm.list()[0].side_photos == MAX_SIDE_PHOTOS
-    raw = (tmp_path / pid / "side_1.png.enc").read_bytes()
-    assert not raw.startswith(b"\x89PNG")                         # stored encrypted
-    sides = pm.load_side_photos(pid)
-    assert len(sides) == 2 and sides[0][0].shape == side_img.shape
-    zp = pm.export(pid, tmp_path / "x.zip")
-    assert "side_photo_1.png" in zipfile.ZipFile(zp).namelist()
-    assert pm.clear_side_photos(pid) == 2
-    assert pm.load_side_photos(pid) == [] and pm.list()[0].side_photos == 0
-    pm.load(pid)                                                   # main twin untouched
+    pm.store.write(tmp_path / pid / "side_1.png.enc", b"\x89PNG old side photo")
+    names = zipfile.ZipFile(pm.export(pid, tmp_path / "x.zip")).namelist()
+    assert "photo.png" in names and "side_photo_1.png" in names
+    pm.delete(pid)
+    assert not (tmp_path / pid).exists()

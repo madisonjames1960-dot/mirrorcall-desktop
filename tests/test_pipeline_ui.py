@@ -6,7 +6,10 @@ import time
 import cv2
 import numpy as np
 import psutil
+import pytest
 
+from mirrorcall import engines
+from mirrorcall.engines.base import TwinEngine
 from mirrorcall.pipeline import Pipeline, PipelineConfig
 
 
@@ -30,27 +33,69 @@ class FakeCamera:
         pass
 
 
-def _run(face, seconds, **kw):
+class TintSwap(TwinEngine):
+    """Stand-in Face Swap engine: returns the webcam picture tinted blue (no model, no network)."""
+    name = "tint_swap"
+    title = "Tint swap (test)"
+    wants_camera = True
+    real_scene = True
+
+    def __init__(self):
+        self.frame = None
+
+    def load_reference(self, rgb, landmarks):
+        pass
+
+    def set_neutral(self, driver_landmarks):
+        pass
+
+    def feed_camera(self, rgb, landmarks=None):
+        self.frame = rgb
+
+    def render(self, driver_landmarks, params):
+        out = self.frame.copy()
+        out[..., 2] = 255
+        return out
+
+    @property
+    def ready(self):
+        return self.frame is not None
+
+    @property
+    def calibrated(self):
+        return True
+
+    def close(self):
+        pass
+
+
+@pytest.fixture
+def tint(monkeypatch):
+    monkeypatch.setitem(engines.ENGINES, TintSwap.name, TintSwap)
+    return TintSwap.name
+
+
+def _run(face, seconds, engine="tint_swap", **kw):
     img, lm = face
-    cfg = PipelineConfig(fps=20, virtual_camera=False, quality="medium")
-    p = Pipeline(cfg, img, lm, source_factory=lambda: FakeCamera(img, **kw))
+    cfg = PipelineConfig(fps=20, virtual_camera=False)
+    p = Pipeline(cfg, img, lm, engine_name=engine, source_factory=lambda: FakeCamera(img, **kw))
     p.start()
     time.sleep(seconds)
     return p
 
 
-def test_pipeline_end_to_end(face):
+def test_pipeline_end_to_end(face, tint):
     p = _run(face, 3.0)
     out, cam, lm = p.latest()
     s = p.stats
     p.stop()
     assert s.error is None, s.error
-    assert s.calibrated and s.face_found
+    assert s.calibrated and s.face_found and s.engine == "tint_swap"
     assert out.shape == (720, 1280, 3)
     assert s.fps > 10, s.fps
 
 
-def test_pipeline_survives_face_loss(face):
+def test_pipeline_survives_face_loss(face, tint):
     p = _run(face, 3.0, blank_between=(15, 40))
     s = p.stats
     out, _, _ = p.latest()
@@ -58,8 +103,7 @@ def test_pipeline_survives_face_loss(face):
     assert s.error is None and out is not None and s.face_found
 
 
-def test_pipeline_memory_is_stable(face):
-    img, lm = face
+def test_pipeline_memory_is_stable(face, tint):
     proc = psutil.Process()
     p = _run(face, 2.0)
     gc.collect()
@@ -69,6 +113,18 @@ def test_pipeline_memory_is_stable(face):
     m2 = proc.memory_info().rss
     p.stop()
     assert (m2 - m1) / 2**20 < 40, f"memory grew {(m2 - m1) / 2**20:.1f} MB"
+
+
+def test_no_look_set_up_never_shows_the_real_face(face):
+    """Without an access code, Face Swap can't connect: the pipeline holds a 'Connecting' picture."""
+    p = _run(face, 2.5, engine="cloud_swap")
+    out, cam, _ = p.latest()
+    s = p.stats
+    p.stop()
+    assert out is not None and not s.calibrated
+    assert s.engine == "hold" and "onnect" in s.status + (s.notice or "")
+    # the output is a dark hold picture, not the bright camera picture
+    assert out.mean() < 60, out.mean()
 
 
 def test_missing_camera_reports_error(face):
@@ -84,13 +140,13 @@ def test_ui_starts_and_pages_work(face, tmp_path):
     from PySide6.QtWidgets import QApplication
     from mirrorcall.ui.app import MainWindow
     from mirrorcall.ui.state import AppState
-    from mirrorcall.ui.widgets import STYLE
+    from mirrorcall.ui.widgets import apply_theme
     app = QApplication.instance() or QApplication([])
-    app.setStyleSheet(STYLE)
+    apply_theme(app)
     st = AppState()
     w = MainWindow(st)
     w.show()
-    for i in range(4):
+    for i in range(w.nav.count()):
         w.nav.setCurrentRow(i)
         app.processEvents()
     # load a photo through the studio page like a user would
@@ -105,41 +161,3 @@ def test_ui_starts_and_pages_work(face, tmp_path):
     w.studio.update_create_enabled()
     assert w.studio.create_btn.isEnabled()
     w.close()
-
-
-class BrightnessCamera(FakeCamera):
-    """Sample face that gets darker half way (someone switches a light off)."""
-
-    def read(self):
-        ok, f = super().read()
-        if self.i > 30:
-            f = cv2.convertScaleAbs(f, alpha=0.6, beta=0)
-        return ok, f
-
-
-def test_pipeline_with_side_photos_and_room_light(face, turn_face):
-    img, lm = face
-    cfg = PipelineConfig(fps=20, virtual_camera=False, quality="medium", match_light=True)
-    p = Pipeline(cfg, img, lm, side_views=[turn_face(25), turn_face(-25)],
-                 source_factory=lambda: BrightnessCamera(img))
-    p.start()
-    time.sleep(5.0)
-    s = p.stats
-    eng = p._engine
-    gain = p.light_gain
-    p.stop()
-    assert s.error is None, s.error
-    assert eng.view_count == 2
-    assert gain < 0.92, f"twin should darken when the room gets darker (gain {gain:.2f})"
-    assert gain >= 0.8
-
-
-def test_room_light_can_be_turned_off(face):
-    img, lm = face
-    cfg = PipelineConfig(fps=20, virtual_camera=False, quality="medium", match_light=False)
-    p = Pipeline(cfg, img, lm, source_factory=lambda: BrightnessCamera(img))
-    p.start()
-    time.sleep(3.5)
-    gain = p.light_gain
-    p.stop()
-    assert gain == 1.0

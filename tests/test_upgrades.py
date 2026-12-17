@@ -1,228 +1,128 @@
-"""Upgrades: hardware detection, Pro readiness, real engine test, engine choice, safety net, page."""
+"""Upgrades: which look is used, the request link, and the safety net during a call."""
 import time
-import types
+import urllib.parse
 
-import numpy as np
 import pytest
 
 from mirrorcall import hardware, upgrades
 from mirrorcall.config import Settings
 from mirrorcall.engines import ENGINES
-from mirrorcall.engines.lite_warp import LiteWarpEngine
+from mirrorcall.engines.cloud_swap import CloudSwapEngine
+from mirrorcall.engines.full_look import FullLookEngine
+from mirrorcall.engines.local_swap import LocalSwapEngine
+from test_pipeline_ui import FakeCamera, TintSwap
 
 
 def hw(ram=16.0, gpus=()):
     return hardware.HardwareInfo(os="Windows 11", cpu="Test CPU", cores=4, threads=8, ram_gb=ram, gpus=list(gpus))
 
 
-def fake_run(stdout="", code=0, boom=False):
-    def run(*a, **k):
-        if boom:
-            raise FileNotFoundError("nvidia-smi")
-        return types.SimpleNamespace(returncode=code, stdout=stdout)
-    return run
-
-
-# ---------- detection ----------
-def test_nvidia_detection_parsing():
-    g = upgrades.nvidia_gpus(fake_run("NVIDIA GeForce RTX 3060 Laptop GPU, 6144, 560.94\n"))
-    assert g[0].name == "NVIDIA GeForce RTX 3060 Laptop GPU" and g[0].vram_gb == 6.0 and g[0].driver == "560.94"
-    assert upgrades.nvidia_gpus(fake_run(boom=True)) == []          # no NVIDIA driver at all
-    assert upgrades.nvidia_gpus(fake_run("junk", code=9)) == []
-    assert upgrades.nvidia_gpus(fake_run("bad line\nX, notanumber\n")) == []
-
-
-@pytest.mark.parametrize("ram,gpus,named,level,phrase", [
-    (16, [], ["Intel(R) Iris(R) Xe Graphics"], "no", "no NVIDIA"),
-    (16, [], ["NVIDIA GeForce GTX 1650"], "no", "driver"),
-    (16, [upgrades.Gpu("GTX 1650", 4.0)], [], "no", "can't run Pro smoothly"),
-    (8, [upgrades.Gpu("RTX 3060", 12.0)], [], "no", "can't run Pro smoothly"),
-    (16, [upgrades.Gpu("RTX 3050", 6.0)], [], "ready", "able to run Pro"),
-    (32, [upgrades.Gpu("RTX 4070", 8.0)], [], "ready", "able to run Pro"),
-])
-def test_pro_readiness(ram, gpus, named, level, phrase):
-    c = upgrades.check_pro(hw(ram, named), gpus)
-    assert c.level == level and phrase in c.summary
-    if level == "no":
-        assert c.reasons or "NVIDIA" in c.summary, "customers must be told why"
-
-
-# ---------- real speed test ----------
-def test_engine_test_runs_for_real():
-    r = upgrades.test_engine("lite", frames=20)
-    assert r.fps > 0 and r.message
-    bad = upgrades.test_engine("liveportrait", frames=5)     # not installed in this version
-    assert not bad.ok and bad.fps == 0
-
-
-class FakePro(LiteWarpEngine):
-    """Stands in for a GPU engine in tests (uses the Lite engine underneath)."""
-    name = "liveportrait"
-    title = "Pro (test)"
-    needs_gpu = True
-    rank = 10
-    fail_after = None
-    frames = 0
-
-    def __init__(self, quality="medium"):
-        super().__init__(quality)
-
-    @classmethod
-    def availability(cls):
-        return None
-
-    def render(self, lm, params):
-        FakePro.frames += 1
-        if FakePro.fail_after is not None and FakePro.frames > FakePro.fail_after:
-            raise RuntimeError("GPU out of memory")
-        return super().render(lm, params)
-
-
 @pytest.fixture
-def pro_installed(monkeypatch):
-    monkeypatch.setitem(ENGINES, "liveportrait", FakePro)
-    FakePro.fail_after, FakePro.frames = None, 0
-    yield FakePro
+def all_installed(monkeypatch):
+    """Pretend the laptop files, a cloud code and a Full Look key are all present."""
+    for cls in (CloudSwapEngine, LocalSwapEngine, FullLookEngine):
+        monkeypatch.setattr(cls, "availability", classmethod(lambda c: None))
 
 
-def test_pro_only_used_after_passing_test_on_this_gpu(pro_installed):
+def test_only_face_swap_and_full_look_exist():
+    assert set(ENGINES) == {"cloud_swap", "local_swap", "full_look"}
+
+
+def test_nothing_set_up_means_no_look(monkeypatch):
+    for k in ("FAL_API_KEY", "DECART_API_KEY"):
+        monkeypatch.delenv(k, raising=False)
     s = Settings()
-    assert upgrades.usable_engines(s, "RTX 3060") == ["lite"]          # installed but not tested
-    assert upgrades.best_engine(s, "RTX 3060") == "lite"
-    upgrades.save_test(s, upgrades.EngineTest("liveportrait", False, 12, "Too slow"), "RTX 3060")
-    assert upgrades.best_engine(s, "RTX 3060") == "lite"                # failed test
-    upgrades.save_test(s, upgrades.EngineTest("liveportrait", True, 30, "ok"), "RTX 3060")
-    assert upgrades.best_engine(s, "RTX 3060") == "liveportrait"        # passed here -> used
-    assert upgrades.best_engine(s, "RTX 2050") == "lite"                # different card -> test again
-    s.engine_mode, s.engine = "manual", "lite"
-    assert upgrades.best_engine(s, "RTX 3060") == "lite"                # customer's own choice wins
+    assert upgrades.usable_engines(s) == []
+    assert upgrades.swap_engine(s) is None
 
 
-def test_unfinished_engine_hidden():
+def test_look_choice(all_installed):
     s = Settings()
-    assert "liveportrait" not in upgrades.usable_engines(s, "")         # real Pro not in this version
+    assert upgrades.usable_engines(s) == ["local_swap"]           # cloud and Full Look need a passed test
+    assert upgrades.swap_engine(s) == "local_swap"
+    upgrades.save_test(s, upgrades.EngineTest("cloud_swap", True, 20, "ok"))
+    assert upgrades.swap_engine(s) == "cloud_swap"                 # smooth cloud wins over the slow laptop
+    s.local_swap_test = True
+    assert upgrades.swap_engine(s) == "local_swap"                 # unless the laptop test is ticked
+    s.local_swap_test = False
+    s.look_mode = "full"
+    assert upgrades.swap_engine(s) == "cloud_swap"                 # Full Look not tested yet
+    upgrades.save_test(s, upgrades.EngineTest("full_look", False, 3, "Too slow"))
+    assert upgrades.swap_engine(s) == "cloud_swap"                 # failed test
+    upgrades.save_test(s, upgrades.EngineTest("full_look", True, 25, "ok"))
+    assert upgrades.swap_engine(s) == "full_look"
+    s.look_mode = "swap"
+    assert upgrades.swap_engine(s) == "cloud_swap"
 
 
 def test_request_link():
-    pro = upgrades.check_pro(hw(16, ["Intel UHD"]), [])
-    url = upgrades.request_link("0814 468 8722", "cloud", hw(16, ["Intel UHD"]), pro)
+    url = upgrades.request_link("0814 468 8722", hw(16, ["Intel UHD"]))
     assert url.startswith("https://wa.me/2348144688722?text=")
-    assert "Cloud" in url and "Intel" in url
+    text = urllib.parse.unquote(url)
+    assert "cloud Face Swap access code" in text and "Test CPU" in text
 
 
-# ---------- safety net during a call ----------
+# ---------- safety net during a call: the real face is never shown ----------
 def _pipe(face, engine):
     from mirrorcall.pipeline import Pipeline, PipelineConfig
-    from test_pipeline_ui import FakeCamera
     img, lm = face
-    cfg = PipelineConfig(fps=20, virtual_camera=False, quality="medium")
+    cfg = PipelineConfig(fps=20, virtual_camera=False)
     return Pipeline(cfg, img, lm, engine_name=engine, source_factory=lambda: FakeCamera(img))
 
 
-def test_engine_crash_mid_call_switches_to_standard(face, pro_installed):
-    FakePro.fail_after = 25
-    p = _pipe(face, "liveportrait")
+class Crashy(TintSwap):
+    """Works, then fails after some frames (like a dropped connection). A new one works again."""
+    name = "crashy"
+    made = 0
+
+    def __init__(self):
+        super().__init__()
+        Crashy.made += 1
+        self.n = 0
+        self.fail_after = 25 if Crashy.made == 1 else None
+
+    def render(self, lm, params):
+        self.n += 1
+        if self.fail_after is not None and self.n > self.fail_after:
+            raise RuntimeError("connection lost")
+        return super().render(lm, params)
+
+
+def test_look_drops_mid_call_then_comes_back(face, monkeypatch):
+    Crashy.made = 0
+    monkeypatch.setitem(ENGINES, "crashy", Crashy)
+    p = _pipe(face, "crashy")
     p.start()
-    time.sleep(1.2)
-    assert p.stats.engine == "liveportrait"
-    time.sleep(2.5)
+    seen_hold = False
+    for _ in range(100):
+        time.sleep(0.1)
+        if p.stats.engine == "hold":
+            seen_hold = True
+            out, cam, _ = p.latest()
+            assert out is not None and cam is not None
+            assert out.mean() < cam.mean(), "hold shows the dimmed last picture, not the camera"
+        if seen_hold and p.stats.engine == "crashy":
+            break
     s = p.stats
-    out, _, _ = p.latest()
     p.stop()
+    assert seen_hold, "the failure must be caught"
     assert s.error is None, s.error
-    assert s.engine == "lite" and "switched to Standard" in (s.notice or "")
-    assert out is not None and s.fps > 10, "the call keeps running"
+    assert s.engine == "crashy" and "is back" in (s.notice or ""), s.notice
+    assert Crashy.made == 2
 
 
-def test_engine_that_cannot_start_uses_standard(face, monkeypatch):
-    class Broken(FakePro):
+def test_look_that_cannot_start_holds(face, monkeypatch):
+    class Broken(TintSwap):
+        name = "broken"
+
         def load_reference(self, rgb, lm):
-            raise RuntimeError("CUDA driver too old")
-    monkeypatch.setitem(ENGINES, "liveportrait", Broken)
-    p = _pipe(face, "liveportrait")
+            raise RuntimeError("server not reachable")
+    monkeypatch.setitem(ENGINES, "broken", Broken)
+    p = _pipe(face, "broken")
     p.start()
     time.sleep(2.0)
     s = p.stats
+    out, cam, _ = p.latest()
     p.stop()
-    assert s.error is None and s.engine == "lite" and "could not start" in s.notice
-    assert s.fps > 10
-
-
-# ---------- the Upgrades page ----------
-def _page(monkeypatch, gpus, ram=16.0, named=(), show_pro=True):
-    from PySide6.QtWidgets import QApplication
-    from mirrorcall.ui.state import AppState
-    from mirrorcall.ui.upgradespage import UpgradesPage
-    QApplication.instance() or QApplication([])
-    st = AppState()
-    st.settings.face_swap_only = False          # these test the (hidden) twin engines
-    st.hw = hw(ram, named)
-    monkeypatch.setattr(upgrades, "nvidia_gpus", lambda *a, **k: list(gpus))
-    st._gpus = list(gpus)
-    st.settings.show_pro_upgrade = show_pro
-    page = UpgradesPage(st, lambda: None)
-    opened = []
-    page.open_url = opened.append
-    return st, page, opened
-
-
-def test_page_default_only_cloud_face_and_full_body(monkeypatch):
-    """Customers only choose between Cloud Face and Cloud Full Body."""
-    import urllib.parse
-    for gpus in ([], [upgrades.Gpu("NVIDIA GeForce RTX 4060", 8.0)]):
-        st, page, opened = _page(monkeypatch, gpus, named=["Intel(R) UHD Graphics"], show_pro=False)
-        page.show()
-        assert not page.groups["pro"].isVisible() and not page.groups["hw"].isVisible()
-        face_btn, body_btn = page.cloud["cloud_face"][1], page.cloud["cloud_body"][1]
-        assert face_btn.isVisible() and body_btn.isVisible()
-        face_btn.click(); body_btn.click()
-        assert all(u.startswith("https://wa.me/2348144688722?text=") for u in opened)
-        texts = [urllib.parse.unquote(u) for u in opened]
-        assert "Cloud Face upgrade" in texts[0] and "Cloud Full Body upgrade" in texts[1]
-        assert "never starts or charges" in page.cloud["cloud_body"][0].text()
-        page.close()
-
-
-def test_page_simple_laptop_pro_hidden_when_switched_on(monkeypatch):
-    st, page, opened = _page(monkeypatch, [], named=["Intel(R) UHD Graphics"])
-    assert not page.pro_btn.isEnabled() and page.pro_btn.isHidden() and "can't run Pro" in page.pro_lbl.text()
-
-
-def test_page_gpu_laptop_offers_pro(monkeypatch):
-    st, page, opened = _page(monkeypatch, [upgrades.Gpu("NVIDIA GeForce RTX 4060", 8.0)])
-    assert page.pro_btn.isEnabled() and page.pro_btn.text() == "Request Pro upgrade"
-    assert "can run Pro" in page.pro_lbl.text()
-    page.pro_btn.click()
-    assert "Pro" in opened[0]
-
-
-def test_page_tests_installed_pro_then_switches_it_on(monkeypatch, pro_installed):
-    from PySide6.QtWidgets import QApplication
-    monkeypatch.setattr(upgrades, "PASS_FPS", 1.0)      # the fake engine is CPU-only in tests
-    st, page, _ = _page(monkeypatch, [upgrades.Gpu("NVIDIA GeForce RTX 4060", 8.0)])
-    assert page.pro_btn.text() == "Test Pro on this computer"
-    assert st.chosen_engine() == "lite"
-    page.pro_btn.click()
-    app = QApplication.instance()
-    for _ in range(300):
-        app.processEvents()
-        if page._testing is None:
-            break
-        time.sleep(0.05)
-    assert "runs smoothly here" in page.pro_lbl.text(), page.pro_lbl.text()
-    assert st.chosen_engine() == "liveportrait"
-
-
-def test_page_failed_pro_test_points_to_cloud(monkeypatch, pro_installed):
-    from PySide6.QtWidgets import QApplication
-    monkeypatch.setattr(upgrades, "PASS_FPS", 10_000.0)  # impossible -> fails like a weak GPU
-    st, page, _ = _page(monkeypatch, [upgrades.Gpu("NVIDIA GeForce MX550", 6.0)])
-    page.pro_btn.click()
-    app = QApplication.instance()
-    for _ in range(300):
-        app.processEvents()
-        if page._testing is None:
-            break
-        time.sleep(0.05)
-    assert "did not pass" in page.pro_lbl.text() and "Cloud" in page.pro_lbl.text()
-    assert st.chosen_engine() == "lite"
+    assert s.error is None and s.engine == "hold" and "could not connect" in (s.notice or "")
+    assert out is not None and out.mean() < 60

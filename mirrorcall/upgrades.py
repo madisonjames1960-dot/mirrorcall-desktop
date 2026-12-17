@@ -1,95 +1,20 @@
-"""Engine upgrades: Standard (any laptop), Pro (this computer's NVIDIA GPU), Cloud (rented GPU).
+"""Setting up Face Swap and Full Look: real connection tests and which one a call uses.
 
 Rules that keep MirrorCall a finished product, never a half one:
-- Customers only see engines that are installed AND work here.
-- "Can this laptop run Pro?" is decided in two steps: a hardware check (NVIDIA card and
-  enough graphics memory), then a REAL speed test of the engine on this computer.
-  Pro is only used after that test passes.
-- If this laptop can't run Pro smoothly, the Cloud option is offered instead.
-- Requests go to the seller (WhatsApp) - a real, working action, not a dead button.
+- An engine is only used in calls after a REAL test passed (same code path as a call).
+- Requests for a cloud access code go to the seller (WhatsApp) - a real, working action, not a dead button.
 """
 from __future__ import annotations
 
-import subprocess
-import sys
 import time
 import urllib.parse
 from dataclasses import dataclass, field
-from typing import Callable, Dict, List, Optional
-
-import numpy as np
+from typing import Dict, List, Optional
 
 from . import hardware
 
-PRO_MIN_VRAM_GB = 6.0          # below this a photo-real GPU engine can't run smoothly
-PRO_GOOD_VRAM_GB = 8.0
-PRO_MIN_RAM_GB = 12.0
-PASS_FPS = 24.0                # an engine must sustain this on THIS computer to be used
-TEST_FRAMES = 60
 
-
-# ---------- what graphics card is in this computer ----------
-@dataclass
-class Gpu:
-    name: str
-    vram_gb: float
-    driver: str = ""
-
-
-def nvidia_gpus(run: Callable = subprocess.run) -> List[Gpu]:
-    """Ask the NVIDIA driver directly (works on Windows and Linux when the driver is installed)."""
-    try:
-        out = run(["nvidia-smi", "--query-gpu=name,memory.total,driver_version", "--format=csv,noheader,nounits"],
-                  capture_output=True, text=True, timeout=8,
-                  creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0)
-    except Exception:
-        return []
-    if getattr(out, "returncode", 1) != 0:
-        return []
-    gpus = []
-    for line in (out.stdout or "").splitlines():
-        parts = [p.strip() for p in line.split(",")]
-        if len(parts) >= 2 and parts[0]:
-            try:
-                gpus.append(Gpu(parts[0], round(float(parts[1]) / 1024, 1), parts[2] if len(parts) > 2 else ""))
-            except ValueError:
-                continue
-    return gpus
-
-
-# ---------- can this computer run Pro? ----------
-@dataclass
-class ProCheck:
-    level: str                    # "ready" (hardware fine), "no" (can't run it smoothly)
-    summary: str                  # one plain sentence for customers
-    reasons: List[str] = field(default_factory=list)
-    gpu: Optional[Gpu] = None
-
-    @property
-    def hardware_ok(self) -> bool:
-        return self.level == "ready"
-
-
-def check_pro(hw: hardware.HardwareInfo, gpus: List[Gpu]) -> ProCheck:
-    if not gpus:
-        named = [g for g in hw.gpus if "NVIDIA" in g.upper()]
-        if named:
-            return ProCheck("no", "An NVIDIA card was found, but its driver is not working.",
-                            ["Install the latest NVIDIA driver, then click Check again."])
-        return ProCheck("no", "This computer has no NVIDIA graphics card, so Pro can't run on it.")
-    best = max(gpus, key=lambda g: g.vram_gb)
-    reasons = []
-    if best.vram_gb < PRO_MIN_VRAM_GB:
-        reasons.append(f"Graphics memory is {best.vram_gb:g} GB; Pro needs at least {PRO_MIN_VRAM_GB:g} GB.")
-    if hw.ram_gb < PRO_MIN_RAM_GB:
-        reasons.append(f"Computer memory (RAM) is {hw.ram_gb:g} GB; Pro needs at least {PRO_MIN_RAM_GB:g} GB.")
-    if reasons:
-        return ProCheck("no", "This computer can't run Pro smoothly.", reasons, best)
-    note = [] if best.vram_gb >= PRO_GOOD_VRAM_GB else [f"{best.vram_gb:g} GB graphics memory is enough, 8 GB+ is best."]
-    return ProCheck("ready", f"This computer looks able to run Pro ({best.name}, {best.vram_gb:g} GB).", note, best)
-
-
-# ---------- real speed test of an engine on this computer ----------
+# ---------- a real test of an engine ----------
 @dataclass
 class EngineTest:
     engine: str
@@ -104,47 +29,6 @@ class EngineTest:
                 "message": self.message, "when": self.when}
 
 
-def test_engine(name: str, quality: str = "medium", frames: int = TEST_FRAMES,
-                make: Optional[Callable] = None) -> EngineTest:
-    """Run the engine on the bundled sample face with head motion and measure real speed."""
-    from .benchmark import driver_frames, sample_face
-    from . import tracking
-    from .engines import EngineParams, EngineUnavailable, create
-    try:
-        eng = (make or create)(name, quality)
-    except EngineUnavailable as e:
-        return EngineTest(name, False, 0.0, str(e))
-    except Exception as e:
-        return EngineTest(name, False, 0.0, f"Could not start: {e}")
-    try:
-        img = sample_face()
-        ref = tracking.detect_once(img)
-        tracker = tracking.FaceTracker()
-        lms = [tracker.process(f) for f in driver_frames(img, frames)]
-        tracker.close()
-        lms = [l for l in lms if l is not None]
-        eng.load_reference(img, ref)
-        eng.set_neutral(lms[0])
-        p = EngineParams()
-        for lm in lms[:5]:                 # warm-up (GPU engines compile on first frames)
-            eng.render(lm, p)
-        t = time.perf_counter()
-        bad = 0
-        for lm in lms:
-            out = eng.render(lm, p)
-            if out is None or not isinstance(out, np.ndarray) or out.ndim != 3 or not np.isfinite(out).all():
-                bad += 1
-        fps = len(lms) / max(time.perf_counter() - t, 1e-6)
-    except Exception as e:
-        return EngineTest(name, False, 0.0, f"Failed during the test: {e}")
-    if bad:
-        return EngineTest(name, False, fps, f"{bad} broken frames.")
-    if fps < PASS_FPS:
-        return EngineTest(name, False, fps, f"Too slow here: {fps:.0f} frames/s (needs {PASS_FPS:.0f}).")
-    return EngineTest(name, True, fps, f"Works smoothly: {fps:.0f} frames/s.")
-
-
-# ---------- which engine to use ----------
 def saved_tests(settings) -> Dict[str, dict]:
     return dict((settings.extra or {}).get("engine_tests", {}))
 
@@ -154,9 +38,9 @@ FULL_PASS_FPS = 12
 
 def test_full_look(key: Optional[str] = None, seconds: float = 6.0, backend_factory=None,
                    reference=None) -> tuple:
-    """Connect to Decart with the photo, send a few seconds of the sample video, measure it.
+    """Connect to the chosen Full Look platform with the photo, send a few seconds of sample video, measure it.
     Returns (EngineTest, last picture or None) - the picture shows the person what Full Look made."""
-    from .benchmark import driver_frames, sample_face
+    from .samples import driver_frames, sample_face
     from . import tracking
     from .engines import EngineParams, EngineUnavailable
     from .engines.full_look import FullLookEngine
@@ -218,28 +102,25 @@ def save_test(settings, result: EngineTest, gpu_name: str = "") -> None:
     settings.extra["engine_tests"] = tests
 
 
-def usable_engines(settings, current_gpu: str = "") -> List[str]:
-    """Engines a customer may use on this computer: installed + passed the test on this GPU."""
+def usable_engines(settings) -> List[str]:
+    """Engines that can be used here: installed, and (cloud / Full Look) passed their test."""
     from .engines import ENGINES
     out = []
     for name, cls in ENGINES.items():
         if cls.availability():
-            continue                                  # not installed / not built
-        t = saved_tests(settings).get(name)
-        if getattr(cls, "needs_gpu", False):
-            if not t or not t.get("ok") or t.get("gpu", "") != current_gpu:
-                continue                              # never used until a real test passes here
-        elif getattr(cls, "needs_test", False):
+            continue                                  # not installed / no key / no code
+        if getattr(cls, "needs_test", False):
+            t = saved_tests(settings).get(name)
             if not t or not t.get("ok"):
-                continue                              # cloud: only after the connection test passed
+                continue                              # only after the connection test passed
         out.append(name)
     return out
 
 
-def swap_engine(settings, current_gpu: str = "") -> Optional[str]:
-    """Face Swap only: the cloud Face Swap when it passed its test, else the laptop Face Swap,
-    else None (not set up yet). The laptop wins when its tick box is on."""
-    usable = usable_engines(settings, current_gpu)
+def swap_engine(settings) -> Optional[str]:
+    """Full Look when chosen and tested, else the cloud Face Swap when it passed its test, else the
+    laptop Face Swap, else None (not set up yet). The laptop wins when its tick box is on."""
+    usable = usable_engines(settings)
     if getattr(settings, "look_mode", "swap") == "full" and "full_look" in usable:
         return "full_look"
     if "local_swap" in usable and getattr(settings, "local_swap_test", False):
@@ -251,56 +132,31 @@ def swap_engine(settings, current_gpu: str = "") -> Optional[str]:
     return None
 
 
-def best_engine(settings, current_gpu: str = "") -> str:
-    """Auto mode: the best engine that is proven to work here, else Standard."""
-    from .engines import ENGINES
-    usable = usable_engines(settings, current_gpu)
-    # the customer picks the cloud mode; the other cloud engine is not used
-    skip = {"face": "cloud_swap", "swap": "cloud_face"}.get(getattr(settings, "cloud_mode", "face"), "cloud_swap")
-    usable = [n for n in usable if n != skip]
-    # the free laptop test is only used when switched on (it is slow), and then it wins
-    if "local_swap" in usable:
-        if getattr(settings, "local_swap_test", False):
-            return "local_swap"
-        usable.remove("local_swap")
-    if getattr(settings, "engine_mode", "auto") == "manual" and settings.engine in usable:
-        return settings.engine
-    ranked = sorted(usable, key=lambda n: getattr(ENGINES[n], "rank", 0), reverse=True)
-    return ranked[0] if ranked else "lite"
-
-
-# ---------- upgrade requests (a real, working action) ----------
-def request_link(contact: str, kind: str, hw: hardware.HardwareInfo, pro: ProCheck) -> str:
+# ---------- cloud access code request (a real, working action) ----------
+def request_link(contact: str, hw: hardware.HardwareInfo) -> str:
     digits = "".join(ch for ch in (contact or "") if ch.isdigit())
     if digits.startswith("0"):
         digits = "234" + digits[1:]          # Nigerian local format -> international
-    what = {"pro": "Pro (my computer)", "cloud_face": "Cloud Face", "cloud_body": "Cloud Full Body"}.get(kind, "Cloud")
-    gpu = f"{pro.gpu.name} {pro.gpu.vram_gb:g} GB" if pro.gpu else hw.gpu_text
-    text = (f"Hello, I'd like the MirrorCall {what} upgrade.\n"
-            f"My computer: {hw.cpu}, {hw.ram_gb:g} GB RAM, graphics: {gpu}.\n"
-            f"Check result: {pro.summary}")
+    text = (f"Hello, I'd like a MirrorCall cloud Face Swap access code.\n"
+            f"My computer: {hw.cpu}, {hw.ram_gb:g} GB RAM.")
     return f"https://wa.me/{digits}?text={urllib.parse.quote(text)}"
 
 
-# ---------- Cloud Face: real connection test (same code path as a call) ----------
-CLOUD_PASS_FPS = 15.0          # frames/s that must come back from the cloud
-CLOUD_MAX_DELAY_MS = 700.0     # above this, talking feels out of sync
-
-
+# ---------- cloud Face Swap: real connection test (same code path as a call) ----------
 SWAP_PASS_FPS = 12.0           # face swap sends whole pictures: a little lower is still smooth
 SWAP_MAX_DELAY_MS = 900.0
 
 
 def test_cloud_swap(code=None, seconds: float = 4.0, fps: int = 15, client_factory=None) -> EngineTest:
-    """Face Swap connection test: same as Cloud Face, with whole pictures. If High quality is too
+    """Cloud Face Swap connection test with whole pictures. If High quality is too
     slow on this server, it tries Fast quality and reports the switch (switched_to_fast)."""
     from . import faceswap
     from .engines.cloud_swap import CloudSwapEngine
     opts = faceswap.user_options()
 
     def run(o):
-        return test_cloud_face(code, seconds, fps, client_factory, engine_cls=CloudSwapEngine,
-                               pass_fps=SWAP_PASS_FPS, max_delay=SWAP_MAX_DELAY_MS, engine_kwargs={"options": o})
+        return _test_cloud(code, seconds, fps, client_factory, engine_cls=CloudSwapEngine,
+                           pass_fps=SWAP_PASS_FPS, max_delay=SWAP_MAX_DELAY_MS, engine_kwargs={"options": o})
     r = run(opts)
     if not r.ok and opts.get("high") and r.fps > 0:          # connected, but too slow at High quality
         r2 = run({**opts, "high": False})
@@ -311,21 +167,16 @@ def test_cloud_swap(code=None, seconds: float = 4.0, fps: int = 15, client_facto
     return r
 
 
-def test_cloud(mode: str, code=None, seconds: float = 4.0) -> EngineTest:
-    return test_cloud_swap(code, seconds) if mode == "swap" else test_cloud_face(code, seconds)
+def test_cloud(code=None, seconds: float = 4.0) -> EngineTest:
+    return test_cloud_swap(code, seconds)
 
 
-def test_cloud_face(code=None, seconds: float = 4.0, fps: int = 20, client_factory=None,
-                    engine_cls=None, pass_fps: float = None, max_delay: float = None,
-                    engine_kwargs: Optional[dict] = None) -> EngineTest:
+def _test_cloud(code, seconds: float, fps: int, client_factory, engine_cls, pass_fps: float,
+                max_delay: float, engine_kwargs: Optional[dict] = None) -> EngineTest:
     """Connect with the access code, animate the sample face for a few seconds, measure it."""
-    from .benchmark import driver_frames, sample_face
+    from .samples import driver_frames, sample_face
     from . import tracking
     from .engines import EngineParams, EngineUnavailable
-    from .engines.cloud_face import CloudFaceEngine
-    engine_cls = engine_cls or CloudFaceEngine
-    pass_fps = CLOUD_PASS_FPS if pass_fps is None else pass_fps
-    max_delay = CLOUD_MAX_DELAY_MS if max_delay is None else max_delay
     name = engine_cls.name
     try:
         eng = engine_cls(code=code, client_factory=client_factory, **(engine_kwargs or {}))

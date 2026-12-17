@@ -38,12 +38,11 @@ class CloudSwapEngine(TwinEngine):
     name = "cloud_swap"
     title = "Face Swap (your body, new face, cloud GPU)"
     description = "Your real webcam picture with the chosen face drawn over yours. Personal use only."
-    rank = 25
     needs_test = True        # only used after a real connection test passes
     wants_camera = True      # gets the whole webcam picture every frame
     real_scene = True        # the output is your real room: no light matching
 
-    def __init__(self, quality: str = "medium", code=None, client_factory=None, options=None):
+    def __init__(self, code=None, client_factory=None, options=None):
         self.options = dict(options) if options is not None else faceswap.user_options()
         self.code = code or cloud.load_code()
         if self.code is None:

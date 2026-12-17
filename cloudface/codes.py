@@ -57,7 +57,7 @@ def parse_code(code: str) -> AccessCode:
     """Read a code on the customer's computer (no secret needed; the server checks the signature)."""
     parts = (code or "").strip().split(".")
     if len(parts) != 4 or parts[0] != PREFIX:
-        raise ValueError("This is not a MirrorCall Cloud Face code. Copy the whole code.")
+        raise ValueError("This is not a MirrorCall cloud access code. Copy the whole code.")
     try:
         server = _unb64(parts[1]).decode()
         data = json.loads(_unb64(parts[2]))

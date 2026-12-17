@@ -12,14 +12,14 @@ import numpy as np
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QGridLayout, QGroupBox, QHBoxLayout,
                                QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPushButton,
-                               QScrollArea, QSlider, QSpinBox, QTextBrowser, QVBoxLayout, QWidget)
+                               QScrollArea, QSpinBox, QTextBrowser, QVBoxLayout, QWidget)
 
 from .. import APP_NAME, __version__, hardware
 from ..audio import find_virtual_cable, list_devices
 from ..engines import ENGINES
 from ..paths import data_dir
 from ..pipeline import list_cameras
-from ..profiles import CONSENT_TEXT, MAX_SIDE_PHOTOS, ConsentRecord, check_photo, check_side_photo
+from ..profiles import CONSENT_TEXT, ConsentRecord, check_photo
 from .. import calls
 from .startcall import StartCall
 from .state import AppState, CameraCheck
@@ -47,19 +47,12 @@ def page_frame(title: str, subtitle: str = ""):
     return outer, lay
 
 
-def slider(lo, hi, value, scale=100):
-    s = QSlider(Qt.Orientation.Horizontal)
-    s.setRange(int(lo * scale), int(hi * scale))
-    s.setValue(int(value * scale))
-    return s
-
-
 # ---------------------------------------------------------------- Dashboard
 class DashboardPage(QWidget):
     def __init__(self, st: AppState):
         super().__init__()
         self.st = st
-        frame, lay = page_frame("Dashboard", "Everything at a glance. All processing runs on this computer.")
+        frame, lay = page_frame("Dashboard", "Everything at a glance.")
         self.call = StartCall(st, self, lambda: self.refresh())
         top = QHBoxLayout()
         top.addWidget(self.call.button())
@@ -68,7 +61,7 @@ class DashboardPage(QWidget):
         lay.addLayout(top)
         grid = QGridLayout()
         grid.setSpacing(12)
-        names = ["Digital twin", "Reference identity", "Camera", "Microphone / audio", "Voice", "Processing mode",
+        names = ["Digital twin", "Reference identity", "Camera", "Microphone / audio", "Voice", "Look",
                  "CPU", "Memory", "GPU", "Latency", "Virtual camera", "Connection"]
         self.cards = {n: Card(n) for n in names}
         for i, n in enumerate(names):
@@ -90,7 +83,7 @@ class DashboardPage(QWidget):
         p = st.pipeline
         stats = p.stats if p else None
         if stats and st.session_running:
-            c["Digital twin"].set(f"Live - {stats.fps:.0f} FPS ({stats.quality})", "good")
+            c["Digital twin"].set(f"Live - {stats.fps:.0f} FPS", "good")
         else:
             c["Digital twin"].set("Ready" if prof else "Not created", "" if prof else "warn")
         c["Reference identity"].set(prof[3]["name"] if prof else "None selected", "" if prof else "warn")
@@ -106,11 +99,14 @@ class DashboardPage(QWidget):
         else:
             c["Microphone / audio"].set("Idle" if st.settings.audio_out_device else "No output device set", "")
         c["Voice"].set("Your own voice" + (" + noise gate" if st.settings.voice_processing else ""))
-        c["Processing mode"].set("Local (free)", "good")
+        name = (stats.engine if stats and st.session_running else "") or st.chosen_engine()
+        eng = ENGINES.get(name)
+        c["Look"].set(eng.title if eng else ("Holding last frame" if name == "hold" else "Not set up"),
+                      "good" if eng else "warn")
         u = hardware.usage()
         c["CPU"].set(f"{u['cpu_percent']:.0f}%", "warn" if u["cpu_percent"] > 85 else "")
         c["Memory"].set(f"{u['ram_percent']:.0f}% (app {u['app_ram_mb']} MB)")
-        c["GPU"].set(st.hw.gpu_text + (" - CUDA" if st.hw.has_cuda else " - not used"))
+        c["GPU"].set(st.hw.gpu_text)
         c["Latency"].set(f"{stats.latency_ms:.0f} ms" if stats and st.session_running else "-")
         c["Virtual camera"].set(stats.vcam if stats else "off",
                                 "good" if stats and stats.vcam.startswith("on") else "")
@@ -128,7 +124,7 @@ class StudioPage(QWidget):
         self.photo_check = None
         self.camcheck = None
         self.live_passed = False
-        frame, lay = page_frame("Twin Studio", "Choose the face to show." if getattr(st.settings, "face_swap_only", False) else "Create your twin from your own photo, then tune how it moves.")
+        frame, lay = page_frame("Twin Studio", "Add the face photo your twin will show in calls.")
 
         # step 1 - photo
         g1 = QGroupBox("1. Your reference photo")
@@ -199,60 +195,21 @@ class StudioPage(QWidget):
         row.addWidget(use)
         row.addWidget(dele)
         row.addStretch()
-        side_row = QHBoxLayout()
-        add_side = QPushButton("Add side photos...")
-        add_side.clicked.connect(self.add_side_photos)
-        clear_side = QPushButton("Remove side photos")
-        clear_side.clicked.connect(self.clear_side_photos)
-        side_row.addWidget(add_side)
-        side_row.addWidget(clear_side)
-        side_row.addStretch()
         l4.addWidget(self.list)
         l4.addLayout(row)
-        l4.addLayout(side_row)
-        self._side_note = label("Optional: add 1 or 2 photos of the same person with the head turned a quarter "
-                                "to the left and/or right. When you turn your head, the twin then shows the real "
-                                "side of the face instead of stretching the front photo. Same light and clothes "
-                                "as the front photo work best.", "muted")
-        l4.addWidget(self._side_note)
         lay.addWidget(g4)
-
-        # tuning
-        g5 = QGroupBox("Animation")
-        l5 = QGridLayout(g5)
-        s = st.settings
-        self.expr = slider(0.0, 1.6, s.expression_gain)
-        self.head = slider(0.0, 1.5, s.head_motion_gain)
-        self.smooth = slider(0.0, 1.0, s.smoothing)
-        self.limit = slider(0.08, 0.3, s.max_head_turn)
-        for i, (name, w, tip) in enumerate([
-            ("Expression strength", self.expr, "How strongly smiles, brows and mouth follow you"),
-            ("Head movement", self.head, "How much the twin follows your head tilt and position"),
-            ("Smoothing", self.smooth, "Higher = calmer, less jitter; lower = more responsive"),
-            ("Movement limit", self.limit, "Stops big movements that would distort the photo")]):
-            l5.addWidget(label(name), i, 0)
-            l5.addWidget(w, i, 1)
-            l5.addWidget(label(tip, "muted"), i, 2)
-            w.valueChanged.connect(self.tuning_changed)
-        lay.addWidget(g5)
 
         # skin (Face Swap)
         g6 = QGroupBox("Skin colour (Face Swap)")
         l6 = QVBoxLayout(g6)
         self.skin_box = QCheckBox("Match my neck, arms and hands to the skin colour of the face photo")
-        self.skin_box.setChecked(bool(getattr(s, "skin_match", True)))
+        self.skin_box.setChecked(bool(st.settings.skin_match))
         self.skin_box.toggled.connect(self.skin_changed)
         l6.addWidget(self.skin_box)
         l6.addWidget(label("Your real body, clothes and room stay as they are and move exactly as you move. "
                            "Changes apply to your next live session.", "muted"))
         lay.addWidget(g6)
 
-        # Face Swap only: the Standard twin's settings are not used
-        if getattr(s, "face_swap_only", False):
-            g5.hide()
-            for b in (add_side, clear_side):
-                b.hide()
-            self._side_note.hide()
         lay.addStretch()
         QVBoxLayout(self).addWidget(frame)
         self.layout().setContentsMargins(0, 0, 0, 0)
@@ -355,9 +312,8 @@ class StudioPage(QWidget):
         self.list.clear()
         active = self.st.settings.active_profile
         for p in self.st.profiles.list():
-            extra = f"   + {p.side_photos} side photo{'s' if p.side_photos != 1 else ''}" if p.side_photos else ""
             it = QListWidgetItem(("● " if p.id == active else "   ") + p.name + "   "
-                                 + time.strftime("%Y-%m-%d", time.localtime(p.created_at)) + extra)
+                                 + time.strftime("%Y-%m-%d", time.localtime(p.created_at)))
             it.setData(Qt.ItemDataRole.UserRole, p.id)
             self.list.addItem(it)
 
@@ -389,79 +345,6 @@ class StudioPage(QWidget):
         self.refresh_list()
         self.on_change()
 
-    @staticmethod
-    def _read_image(path: str):
-        data = np.fromfile(path, np.uint8)  # works with non-ASCII Windows paths
-        bgr = cv2.imdecode(data, cv2.IMREAD_COLOR)
-        if bgr is None:
-            return None
-        h, w = bgr.shape[:2]
-        if max(h, w) > 1600:
-            s = 1600 / max(h, w)
-            bgr = cv2.resize(bgr, (int(w * s), int(h * s)), interpolation=cv2.INTER_AREA)
-        return cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
-
-    def add_side_photos(self):
-        pid = self._selected() or self.st.settings.active_profile
-        if not pid:
-            QMessageBox.information(self, APP_NAME, "Create or select a twin first.")
-            return
-        if self.st.session_running:
-            QMessageBox.information(self, APP_NAME, "Stop the live session first, then add side photos.")
-            return
-        paths, _ = QFileDialog.getOpenFileNames(self, f"Choose up to {MAX_SIDE_PHOTOS} side photos",
-                                                str(Path.home()), "Images (*.jpg *.jpeg *.png *.bmp *.webp)")
-        if not paths:
-            return
-        try:
-            _, front_lm, _ = self.st.profiles.load(pid)
-        except Exception as e:
-            QMessageBox.warning(self, APP_NAME, f"Could not open the twin: {e}")
-            return
-        report = []
-        for path in paths[:MAX_SIDE_PHOTOS]:
-            name = Path(path).name
-            rgb = self._read_image(path)
-            if rgb is None:
-                report.append(f"✗ {name}: could not open this image.")
-                continue
-            chk = check_side_photo(rgb, front_lm)
-            if not chk.ok:
-                report.append(f"✗ {name}: " + " ".join(chk.problems))
-                continue
-            try:
-                self.st.profiles.add_side_photo(pid, rgb, chk.landmarks)
-            except Exception as e:
-                report.append(f"✗ {name}: {e}")
-                continue
-            report.append(f"✓ {name} added." + (" Note: " + " ".join(chk.warnings) if chk.warnings else ""))
-        self.st.set_active(self.st.settings.active_profile)  # reload cached twin
-        self.refresh_list()
-        report.append("\nIn Live Session, turn your head slowly to each side once while relaxed - "
-                      "the twin learns each side photo by itself.")
-        QMessageBox.information(self, APP_NAME, "\n".join(report))
-
-    def clear_side_photos(self):
-        pid = self._selected() or self.st.settings.active_profile
-        if not pid:
-            return
-        if self.st.session_running:
-            QMessageBox.information(self, APP_NAME, "Stop the live session first.")
-            return
-        n = self.st.profiles.clear_side_photos(pid)
-        self.refresh_list()
-        QMessageBox.information(self, APP_NAME, f"Removed {n} side photo(s)." if n else "This twin has no side photos.")
-
-    def tuning_changed(self):
-        s = self.st.settings
-        s.expression_gain = self.expr.value() / 100
-        s.head_motion_gain = self.head.value() / 100
-        s.smoothing = self.smooth.value() / 100
-        s.max_head_turn = self.limit.value() / 100
-        s.save()
-        if self.st.pipeline:
-            self.st.pipeline.update_params(self.st.engine_params(), s.smoothing)
-
     def shutdown(self):
         if self.camcheck:
             self.camcheck.stop()
@@ -479,11 +362,8 @@ class LivePage(QWidget):
         self.start_btn = QPushButton("Start session")
         self.start_btn.setObjectName("primary")
         self.start_btn.clicked.connect(self.toggle)
-        self.calib_btn = QPushButton("Re-calibrate (relax face, look straight)")
-        self.calib_btn.clicked.connect(lambda: self.st.pipeline and self.st.pipeline.calibrate())
         self.call = StartCall(st, self, on_change)
         top.addWidget(self.start_btn)
-        top.addWidget(self.calib_btn)
         top.addStretch()
         top.addWidget(self.call.button())
         lay.addLayout(top)
@@ -517,39 +397,31 @@ class LivePage(QWidget):
         self.fps_spin = QSpinBox()
         self.fps_spin.setRange(10, 30)
         self.fps_spin.setValue(s.fps)
-        self.quality_combo = QComboBox()
-        self.quality_combo.addItems(["auto", "low", "medium", "high"])
-        self.quality_combo.setCurrentText(s.quality)
-        self.chk_face = QCheckBox("Facial animation")
-        self.chk_face.setChecked(s.animate_face)
         self.chk_voice = QCheckBox("Clean up voice (noise gate)")
         self.chk_voice.setChecked(s.voice_processing)
         self.chk_vcam = QCheckBox("Send to virtual camera (OBS)")
         self.chk_vcam.setChecked(s.virtual_camera)
         self.chk_sync = QCheckBox("Keep lips in sync with audio")
         self.chk_sync.setChecked(s.av_sync)
-        self.chk_light = QCheckBox("Match my room light")
-        self.chk_light.setChecked(s.match_room_light)
         rows = [("Camera", self.cam_combo), ("Microphone", self.mic_combo),
                 ("Send my voice to", self.out_combo), ("Output size", self.res_combo),
-                ("Frame rate", self.fps_spin), ("Quality", self.quality_combo)]
+                ("Frame rate", self.fps_spin)]
         for i, (n, w) in enumerate(rows):
             gl.addWidget(label(n), i, 0)
             gl.addWidget(w, i, 1)
         gl.addWidget(refresh, 0, 2)
-        for i, c in enumerate([self.chk_face, self.chk_voice, self.chk_vcam, self.chk_sync, self.chk_light]):
+        for i, c in enumerate([self.chk_voice, self.chk_vcam, self.chk_sync]):
             gl.addWidget(c, i + 1, 2)
         lay.addWidget(g)
-        lay.addWidget(label("Camera, devices, size, frame rate and quality apply when you start a session. "
-                            "Animation sliders (Twin Studio) apply instantly.", "muted"))
+        lay.addWidget(label("Camera, devices, size and frame rate apply when you start a session.", "muted"))
         lay.addStretch()
         QVBoxLayout(self).addWidget(frame)
         self.layout().setContentsMargins(0, 0, 0, 0)
 
-        for w in (self.cam_combo, self.mic_combo, self.out_combo, self.res_combo, self.quality_combo):
+        for w in (self.cam_combo, self.mic_combo, self.out_combo, self.res_combo):
             w.currentIndexChanged.connect(self.save_options)
         self.fps_spin.valueChanged.connect(self.save_options)
-        for c in (self.chk_face, self.chk_voice, self.chk_vcam, self.chk_sync, self.chk_light):
+        for c in (self.chk_voice, self.chk_vcam, self.chk_sync):
             c.toggled.connect(self.save_options)
         self._loading = False
         self.refresh_devices()
@@ -589,17 +461,10 @@ class LivePage(QWidget):
         s.audio_out_device = self.out_combo.currentData()
         s.output_width, s.output_height = self.res_combo.currentData()
         s.fps = self.fps_spin.value()
-        s.quality = self.quality_combo.currentText()
-        s.animate_face = self.chk_face.isChecked()
         s.voice_processing = self.chk_voice.isChecked()
         s.virtual_camera = self.chk_vcam.isChecked()
         s.av_sync = self.chk_sync.isChecked()
-        s.match_room_light = self.chk_light.isChecked()
         s.save()
-        if self.st.pipeline:
-            self.st.pipeline.cfg.match_light = s.match_room_light
-        if self.st.pipeline:
-            self.st.pipeline.update_params(self.st.engine_params())
         if self.st.audio:
             self.st.audio.processing = s.voice_processing
 
@@ -621,18 +486,6 @@ class LivePage(QWidget):
         self.on_change()
 
     @staticmethod
-    def _side_status(p) -> str:
-        eng = getattr(p, "_engine", None)
-        n = getattr(eng, "view_count", 0)
-        if not n:
-            return ""
-        ready = eng.views_ready
-        if ready < n:
-            return (f"<br>Side photos: {ready} of {n} ready "
-                    "<span style='color:#FFC66D'>(turn your head slowly to each side once, relaxed)</span>")
-        return f"<br>Side photos: {n} of {n} ready"
-
-    @staticmethod
     def _cloud_status(p) -> str:
         eng = getattr(p, "_engine", None)
         name = getattr(eng, "name", "")
@@ -645,7 +498,7 @@ class LivePage(QWidget):
             used = s.get("billed_s", 0)
             return (f"<br>Full Look: {s.get('fps', 0)} pictures/s | used this session: {used // 60} min "
                     f"{used % 60} s (paid per second on your account)")
-        st = getattr(eng, "stats", None) if name in ("cloud_face", "cloud_swap") else None
+        st = getattr(eng, "stats", None) if name == "cloud_swap" else None
         if not st:
             return ""
         left = st.get("left_h")
@@ -667,12 +520,11 @@ class LivePage(QWidget):
         a = self.st.audio
         audio = f"{a.latency_s * 1000:.0f} ms" if a and a.running else ("error" if a and a.error else "not routed")
         self.stats.setText(
-            f"Status: {s.status}<br>FPS: {s.fps:.1f}  |  Quality: {s.quality}<br>"
+            f"Status: {s.status}<br>FPS: {s.fps:.1f}<br>"
             f"Tracking {s.track_ms:.0f} ms  |  Twin {s.render_ms:.0f} ms<br>"
             f"Audio delay: {audio}<br>End-to-end: {s.latency_ms:.0f} ms<br>Virtual camera: {s.vcam}"
             + f"<br>Engine: {ENGINES[s.engine].title if s.engine in ENGINES else s.engine}"
             + self._cloud_status(p)
-            + self._side_status(p)
             + (f"<br><span style='color:#FFC66D'>{s.notice}</span>" if s.notice else "")
             + (f"<br><span style='color:#FF7B7B'>{s.error}</span>" if s.error else ""))
         if s.status == "Error" and not p.running:
@@ -685,12 +537,14 @@ class SettingsPage(QWidget):
         super().__init__()
         self.st = st
         self.on_change = on_change
-        frame, lay = page_frame("Settings", "Privacy, engines, setup help and costs.")
+        frame, lay = page_frame("Settings", "Privacy, looks, setup help and costs.")
 
         g1 = QGroupBox("Privacy and your data")
         l1 = QVBoxLayout(g1)
         l1.addWidget(label("Photos and twin data are encrypted on this computer and locked to your Windows "
-                           "account. Nothing is uploaded. Nothing is used to train AI.", "muted"))
+                           "account. During a call, cloud Face Swap and Full Look send your camera video and "
+                           "face photo to that service to make the picture. The laptop test sends nothing.",
+                           "muted"))
         row = QHBoxLayout()
         exp = QPushButton("Export active twin...")
         exp.clicked.connect(self.export)
@@ -705,29 +559,26 @@ class SettingsPage(QWidget):
         l1.addLayout(row)
         lay.addWidget(g1)
 
-        g2 = QGroupBox("Twin engines")
+        g2 = QGroupBox("Looks")
         l2 = QVBoxLayout(g2)
-        # only engines that are installed and proven to work on this computer are shown
+        # only looks that are set up and proven to work are shown
         from .. import upgrades
-        for name in upgrades.usable_engines(st.settings, st.gpu_key):
+        usable = upgrades.usable_engines(st.settings)
+        for name in usable:
             cls = ENGINES[name]
             l2.addWidget(label(f"<b>{cls.title}</b> - {cls.description}<br>"
-                               "<span style='color:#6EE7A8'>Ready on this computer</span>"))
-        l2.addWidget(label("Better quality (Pro or Cloud): open <b>Upgrades</b> in the menu.", "muted"))
-        hw = st.hw
-        l2.addWidget(label(f"This computer: {hw.cpu}, {hw.threads} threads, {hw.ram_gb} GB RAM, "
-                           f"GPU: {hw.gpu_text}", "muted"))
+                               "<span style='color:#6EE7A8'>Ready</span>"))
+        if not usable:
+            l2.addWidget(label("No look is set up yet.", "warn"))
+        l2.addWidget(label("Set up Face Swap and Full Look in <b>Upgrades</b> in the menu.", "muted"))
         lay.addWidget(g2)
-
-        g3 = QGroupBox("Cloud processing")
-        l3 = QVBoxLayout(g3)
-        l3.addWidget(label("Off. This version runs 100% on your computer. Cloud processing is not built in "
-                           "and will never start without your clear approval and a spending limit.", "muted"))
-        lay.addWidget(g3)
 
         g4 = QGroupBox("Usage and costs")
         l4 = QVBoxLayout(g4)
-        l4.addWidget(label("AI processing cost: $0 (local). No subscriptions, no API keys, no accounts.", "good"))
+        l4.addWidget(label("Face Swap test on this laptop: free.<br>"
+                           "Face Swap on a cloud GPU: uses the hours on your access code.<br>"
+                           "Full Look: paid per second to the platform you connect (fal.ai or Decart), "
+                           "on your own account. The Live Session page shows the time used.", "muted"))
         lay.addWidget(g4)
 
         gc = QGroupBox("Calls (Start call button)")
@@ -861,7 +712,7 @@ class SettingsPage(QWidget):
         self.st.stop_session()
         n = self.st.profiles.delete_all()
         self.st.set_active(None)
-        bench = data_dir() / "benchmark.json"
+        bench = data_dir() / "benchmark.json"  # left by older versions
         if bench.exists():
             bench.unlink()
         self.on_change()

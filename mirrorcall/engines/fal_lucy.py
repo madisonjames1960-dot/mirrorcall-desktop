@@ -73,10 +73,11 @@ class FalLucyBackend:
     """Same interface as DecartBackend: start(timeout), send(rgb), close(); callbacks on_frame/on_tick/
     on_state/on_error."""
 
-    def __init__(self, api_key: str, ref_jpeg: bytes, on_frame, on_tick, on_state, on_error, app: str = APP):
+    def __init__(self, api_key: str, ref_jpeg: bytes, on_frame, on_tick, on_state, on_error, app: str = APP,
+                 model: Optional[str] = None):
         self.api_key, self.ref = api_key, ref_jpeg
         self.on_frame, self.on_tick, self.on_state, self.on_error = on_frame, on_tick, on_state, on_error
-        self.app = app
+        self.app = model or app
         self.loop: Optional[asyncio.AbstractEventLoop] = None
         self._thread: Optional[threading.Thread] = None
         self._ready = threading.Event()

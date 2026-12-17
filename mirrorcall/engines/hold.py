@@ -26,7 +26,6 @@ class HoldEngine(TwinEngine):
     name = "hold"
     title = "Reconnecting Face Swap"
     description = "Shown while Face Swap connects."
-    rank = -10
     real_scene = True
     wants_camera = False
 

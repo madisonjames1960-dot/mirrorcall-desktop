@@ -1,4 +1,4 @@
-"""MirrorCall Cloud Face server - runs on a rented NVIDIA GPU (e.g. RunPod).
+"""MirrorCall cloud Face Swap server - runs on a rented NVIDIA GPU (e.g. RunPod).
 
   python -m cloudface.server            (env: CLOUDFACE_SECRET, PORT=8000, MAX_SESSIONS=2)
 
@@ -25,27 +25,12 @@ from aiohttp import WSMsgType, web
 
 from . import protocol as P
 from .codes import verify_token
-from .renderers import MODES, make_renderer_for
+from .renderers import make_renderer
 
 log = logging.getLogger("cloudface")
 USAGE_FILE = Path(os.environ.get("CLOUDFACE_USAGE", "/workspace/cloudface_usage.json"))
 MAX_MSG = 2 * 1024 * 1024
 MAX_SWAP_SIDE = 1280          # face swap keeps the webcam picture's size, up to this
-
-
-def decode_jpeg(data: bytes, size) -> np.ndarray:
-    """size = square side (face mode) or None = keep the picture's own shape (face swap)."""
-    img = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
-    if img is None:
-        raise ValueError("bad image")
-    if size is None:
-        h, w = img.shape[:2]
-        k = MAX_SWAP_SIDE / max(h, w)
-        if k < 1:
-            img = cv2.resize(img, (int(w * k), int(h * k)), interpolation=cv2.INTER_AREA)
-    elif img.shape[:2] != (size, size):
-        img = cv2.resize(img, (size, size), interpolation=cv2.INTER_AREA)
-    return cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
 
 
 def decode_swap(data: bytes):
@@ -62,9 +47,7 @@ def decode_swap(data: bytes):
     return cv2.cvtColor(img, cv2.COLOR_BGR2RGB), kps
 
 
-def encode_jpeg(rgb: np.ndarray, size, quality: int) -> bytes:
-    if size is not None and rgb.shape[0] != size:
-        rgb = cv2.resize(rgb, (size, size), interpolation=cv2.INTER_AREA)
+def encode_jpeg(rgb: np.ndarray, quality: int) -> bytes:
     ok, buf = cv2.imencode(".jpg", cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR), [cv2.IMWRITE_JPEG_QUALITY, quality])
     return buf.tobytes()
 
@@ -97,19 +80,11 @@ class Usage:
 
 class CloudFace:
     def __init__(self, secret: str, renderer=None, max_sessions: int = 2, idle_stop_min: float = 0,
-                 usage_path: Path = USAGE_FILE, swap_renderer=None, modes=None):
+                 usage_path: Path = USAGE_FILE):
         if len(secret) < 16:
             raise ValueError("CLOUDFACE_SECRET must be at least 16 characters")
         self.secret = secret
-        self._renderers = {}
-        if renderer is not None:
-            self._renderers["face"] = renderer
-        if swap_renderer is not None:
-            self._renderers["swap"] = swap_renderer
-        if modes is None:
-            modes = tuple(self._renderers) or tuple(
-                m.strip() for m in os.environ.get("CLOUDFACE_MODES", "face").split(",") if m.strip() in MODES)
-        self.modes = tuple(modes)
+        self._renderer = renderer            # loaded on first use if not given (AI models take a while)
         self._make_lock = asyncio.Lock()
         self.max_sessions = max_sessions
         self.sessions = 0
@@ -125,21 +100,20 @@ class CloudFace:
 
     # ---------- HTTP ----------
     async def renderer_for(self, mode: str):
-        """The renderer for a mode, created once (loading AI models takes a while)."""
-        if mode not in self.modes:
+        """The Face Swap renderer, created once. Only "swap" mode is offered."""
+        if mode != "swap":
             return None
         async with self._make_lock:
-            if mode not in self._renderers:
-                self._renderers[mode] = await asyncio.get_running_loop().run_in_executor(
-                    None, make_renderer_for, mode)
-        return self._renderers[mode]
+            if self._renderer is None:
+                self._renderer = await asyncio.get_running_loop().run_in_executor(None, make_renderer)
+        return self._renderer
 
     async def health(self, request):
-        loaded = {m: getattr(r, "name", "?") for m, r in self._renderers.items()}
-        gpu = next((getattr(r, "gpu", "?") for r in self._renderers.values()), "?")
-        return web.json_response({"ok": True, "modes": list(self.modes), "loaded": loaded,
-                                  "renderer": loaded.get("face", next(iter(loaded.values()), "loading")),
-                                  "gpu": gpu, "sessions": self.sessions, "max_sessions": self.max_sessions})
+        r = self._renderer
+        return web.json_response({"ok": True, "modes": ["swap"],
+                                  "renderer": getattr(r, "name", "loading") if r else "loading",
+                                  "gpu": getattr(r, "gpu", "?") if r else "?",
+                                  "sessions": self.sessions, "max_sessions": self.max_sessions})
 
     async def check(self, request):
         data = self._auth(request)
@@ -170,10 +144,9 @@ class CloudFace:
             return await refuse("busy", "The cloud server is full right now. Try again in a minute.")
         self.sessions += 1
         self.last_active = time.time()
-        renderer = None                      # chosen by the app's "hello" (face or swap mode)
-        mode = "face"
-        sizes = {"src": P.SOURCE_SIZE, "drv": P.DRIVER_SIZE}
-        out_size, quality = 384, 80
+        renderer = None                      # loaded after the app's "hello"
+        quality = 80
+        opts = {"high": True, "keep_mouth": False}
         latest = {"frame": None}
         wake = asyncio.Event()
         reset = {"flag": True}
@@ -194,13 +167,9 @@ class CloudFace:
                     async with self._gpu_lock:
                         r, reset["flag"] = reset["flag"], False
                         loop = asyncio.get_running_loop()
-                        if mode == "swap":
-                            drv, kps = decode_swap(jpg)
-                            out = await loop.run_in_executor(None, functools.partial(renderer.render, drv, r, kps, **opts))
-                        else:
-                            drv = decode_jpeg(jpg, sizes["drv"])
-                            out = await loop.run_in_executor(None, renderer.render, drv, r)
-                    await ws.send_bytes(P.pack(b"F", fid, encode_jpeg(out, out_size if mode == "face" else None, quality)))
+                        drv, kps = decode_swap(jpg)
+                        out = await loop.run_in_executor(None, functools.partial(renderer.render, drv, r, kps, **opts))
+                    await ws.send_bytes(P.pack(b"F", fid, encode_jpeg(out, quality)))
                 except Exception as e:
                     log.warning("frame failed: %s", e)
                 now = time.time()
@@ -225,23 +194,25 @@ class CloudFace:
                     except ValueError:
                         continue
                     if m.get("type") == "hello":
-                        out_size = int(np.clip(int(m.get("out_size", 384)), 128, 512))
                         quality = int(np.clip(int(m.get("quality", 80)), 50, 95))
-                        mode = str(m.get("mode", "face"))
+                        mode = str(m.get("mode", "swap"))
                         o = m.get("options") if isinstance(m.get("options"), dict) else {}
                         opts = {"high": bool(o.get("high", True)), "keep_mouth": bool(o.get("keep_mouth", False))}
                         try:
                             renderer = await self.renderer_for(mode)
                         except Exception as e:
                             log.warning("renderer %s failed to load: %s", mode, e)
-                            renderer = None
-                        if renderer is None:
-                            await ws.send_json({"type": "error", "code": "mode",
-                                                "message": f"This cloud server does not offer {mode} mode."})
+                            await ws.send_json({"type": "error", "code": "renderer",
+                                                "message": "The cloud server could not start Face Swap. "
+                                                           "Try again in a minute."})
                             await ws.close()
                             break
-                        if mode == "swap":
-                            sizes = {"src": None, "drv": None}
+                        if renderer is None:
+                            await ws.send_json({"type": "error", "code": "mode",
+                                                "message": "This cloud server only offers Face Swap. "
+                                                           "Update MirrorCall."})
+                            await ws.close()
+                            break
                         await ws.send_json({"type": "ready", "gpu": renderer.gpu, "renderer": renderer.name, "mode": mode,
                                             "left_h": round(data["h"] - self.usage.used_h(customer), 2)})
                     elif m.get("type") == "reset":
@@ -252,12 +223,8 @@ class CloudFace:
                         try:
                             async with self._gpu_lock:
                                 loop = asyncio.get_running_loop()
-                                if mode == "swap":
-                                    src, kps = decode_swap(msg.data[1:])
-                                    await loop.run_in_executor(None, renderer.prepare, src, kps)
-                                else:
-                                    src = decode_jpeg(msg.data[1:], sizes["src"])
-                                    await loop.run_in_executor(None, renderer.prepare, src)
+                                src, kps = decode_swap(msg.data[1:])
+                                await loop.run_in_executor(None, renderer.prepare, src, kps)
                             reset["flag"] = True
                             source_ready = True
                             await ws.send_json({"type": "source_ok"})
@@ -308,14 +275,10 @@ def build_app(cf: CloudFace) -> web.Application:
 def main():
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     secret = os.environ.get("CLOUDFACE_SECRET", "")
-    modes = [m.strip() for m in os.environ.get("CLOUDFACE_MODES", "face").split(",") if m.strip() in MODES]
-    loaded = {}
-    for m in modes:                     # load the AI models now, so the first call doesn't wait
-        loaded[m] = make_renderer_for(m)
-        log.info("Mode %s ready: %s on %s", m, loaded[m].name, loaded[m].gpu)
-    cf = CloudFace(secret, loaded.get("face"), max_sessions=int(os.environ.get("MAX_SESSIONS", "2")),
-                   idle_stop_min=float(os.environ.get("IDLE_STOP_MIN", "0")),
-                   swap_renderer=loaded.get("swap"), modes=modes)
+    renderer = make_renderer()          # load the AI models now, so the first call doesn't wait
+    log.info("Face Swap ready: %s on %s", renderer.name, renderer.gpu)
+    cf = CloudFace(secret, renderer, max_sessions=int(os.environ.get("MAX_SESSIONS", "2")),
+                   idle_stop_min=float(os.environ.get("IDLE_STOP_MIN", "0")))
     web.run_app(build_app(cf), host="0.0.0.0", port=int(os.environ.get("PORT", "8000")), print=None)
 
 

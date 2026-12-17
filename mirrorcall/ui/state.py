@@ -67,28 +67,10 @@ class AppState:
         self.pipeline: Optional[Pipeline] = None
         self.audio: Optional[AudioRouter] = None
         self._ref_cache = None  # (pid, rgb, lm, meta)
-        self._gpus = None       # NVIDIA cards (asked once, on demand)
 
-    # ----- engines / upgrades -----
-    def nvidia(self, refresh: bool = False):
-        if self._gpus is None or refresh:
-            self._gpus = upgrades.nvidia_gpus()
-        return self._gpus
-
-    @property
-    def gpu_key(self) -> str:
-        g = self.nvidia()
-        return max(g, key=lambda x: x.vram_gb).name if g else ""
-
-    def pro_check(self, refresh: bool = False) -> "upgrades.ProCheck":
-        if refresh:
-            self.hw = hardware.detect()
-        return upgrades.check_pro(self.hw, self.nvidia(refresh))
-
+    # ----- Face Swap / Full Look -----
     def chosen_engine(self) -> Optional[str]:
-        if getattr(self.settings, "face_swap_only", False):
-            return upgrades.swap_engine(self.settings, self.gpu_key)
-        return upgrades.best_engine(self.settings, self.gpu_key)
+        return upgrades.swap_engine(self.settings)
 
     # ----- profile -----
     def active_profile(self):
@@ -113,9 +95,7 @@ class AppState:
         self.settings.save()
 
     def engine_params(self) -> EngineParams:
-        s = self.settings
-        return EngineParams(expression_gain=s.expression_gain, head_motion_gain=s.head_motion_gain,
-                            max_deform=s.max_head_turn, animate_face=s.animate_face)
+        return EngineParams()
 
     # ----- session -----
     def start_session(self) -> Optional[str]:
@@ -126,23 +106,16 @@ class AppState:
         engine = self.chosen_engine()
         if engine is None:
             return ("Face Swap is not set up yet. Open Upgrades: download the free laptop files, "
-                    "add your cloud access code, or add your Decart key for Full Look.")
+                    "add your cloud access code, or add your API key for Full Look.")
         self.stop_session()
         s = self.settings
         cfg = PipelineConfig(camera_index=s.camera_index, fps=s.fps,
-                             output_size=(s.output_width, s.output_height), quality=s.quality,
+                             output_size=(s.output_width, s.output_height),
                              virtual_camera=s.virtual_camera, av_sync=s.av_sync,
                              extra_video_delay_ms=s.extra_video_delay_ms,
                              params=self.engine_params(), smoothing=s.smoothing,
-                             match_light=s.match_room_light)
-        cfg.disclosure_text = s.disclosure_text
-        cfg.swap_only = bool(getattr(s, "face_swap_only", False))
-        cfg.skin_match = bool(getattr(s, "skin_match", True))
-        try:
-            sides = self.profiles.load_side_photos(prof[0])
-        except Exception:
-            sides = []
-        self.pipeline = Pipeline(cfg, prof[1], prof[2], engine_name=engine, side_views=sides)
+                             skin_match=bool(s.skin_match), disclosure_text=s.disclosure_text)
+        self.pipeline = Pipeline(cfg, prof[1], prof[2], engine_name=engine)
         self.audio = AudioRouter(s.mic_device, s.audio_out_device, processing=s.voice_processing,
                                  gate_db=s.noise_gate_db)
         audio_msg = None

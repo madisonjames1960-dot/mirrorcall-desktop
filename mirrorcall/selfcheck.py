@@ -23,7 +23,6 @@ def _check_imports() -> str:
     import numpy  # noqa: F401
     import psutil  # noqa: F401
     import scipy.signal  # noqa: F401
-    import scipy.spatial  # noqa: F401
     import sounddevice  # noqa: F401
     from cryptography.fernet import Fernet
 
@@ -33,7 +32,7 @@ def _check_imports() -> str:
 
 def _check_face_tracking() -> str:
     from . import tracking
-    from .benchmark import sample_face
+    from .samples import sample_face
 
     img = sample_face()
     lm = tracking.detect_once(img)
@@ -47,7 +46,7 @@ def _check_face_tracking() -> str:
 def _check_body_tracking() -> str:
     """Skin match needs MediaPipe Pose (body points + outline) inside the built app."""
     from . import body
-    from .benchmark import sample_face
+    from .samples import sample_face
 
     st = body.BodyStyler()
     try:
@@ -92,7 +91,9 @@ def _check_full_look_parts() -> str:
         return n
     n = asyncio.run(offer())
     av.VideoFrame.from_ndarray(np.zeros((72, 128, 3), np.uint8), format="rgb24").to_ndarray(format="rgb24")
-    return f"livekit video ok, Decart model {models.realtime('lucy-2.1').name}, fal WebRTC offer ok ({n} bytes)"
+    from .engines.full_look import PLATFORMS
+    names = ", ".join(models.realtime(m).name for m, _ in PLATFORMS["decart"].models)
+    return f"livekit video ok, Decart models {names}, fal WebRTC offer ok ({n} bytes)"
 
 
 def _check_window() -> str:
@@ -109,7 +110,7 @@ def _check_window() -> str:
 
 def _check_assets() -> str:
     assets = Path(__file__).parent / "assets"
-    missing = [n for n in ("sample_face.jpg", "cloud_mask.png") if not (assets / n).exists()]
+    missing = [n for n in ("sample_face.jpg",) if not (assets / n).exists()]
     if missing:
         raise RuntimeError(f"Missing bundled files: {missing}")
     return "bundled files present"

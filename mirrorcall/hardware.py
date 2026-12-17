@@ -35,10 +35,8 @@ class HardwareInfo:
         return "low"
 
     def recommendation(self) -> str:
-        if self.tier == "high":
-            return "NVIDIA GPU found. Lite engine runs easily; heavier AI engines can be added later."
-        return ("No NVIDIA GPU. MirrorCall uses the Lite engine (CPU, real time). "
-                "Heavier photo-real engines need a stronger GPU - you can add them later.")
+        return ("Face Swap runs on a cloud GPU (or slowly on this laptop as a test). "
+                "Full Look runs on the video platform you connect. Your graphics card is not needed.")
 
 
 def _windows_gpus() -> List[str]:

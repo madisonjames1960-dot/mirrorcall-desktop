@@ -1,35 +1,33 @@
-"""Cloud Face end to end: access codes, server, desktop engine, live call, safety net."""
+"""Cloud Face Swap server: access codes, the server, connection limits, and the access code page."""
 import asyncio
 import socket
 import threading
 import time
 
-import cv2
-import numpy as np
 import pytest
 from aiohttp import web
 
 from cloudface import codes
-from cloudface.renderers import StubRenderer
+from cloudface.renderers import StubSwapRenderer
 from cloudface.server import CloudFace, build_app
-from mirrorcall import cloud, tracking, upgrades
-from mirrorcall.engines import EngineParams, EngineUnavailable
-from mirrorcall.engines.cloud_face import CloudFaceEngine
+from mirrorcall import cloud, upgrades
+from mirrorcall.engines import EngineUnavailable
+from mirrorcall.engines.cloud_swap import CloudSwapEngine
 
 SECRET = "seller-secret-0123456789abcdef"
 
 
 class LiveServer:
-    """A real Cloud Face server in a background thread (stand-in renderer, no GPU)."""
+    """A real cloud Face Swap server in a background thread (stand-in renderer, no GPU)."""
 
-    def __init__(self, tmp_path, max_sessions=2, renderer=None, swap_renderer=None, modes=None, port=0):
+    def __init__(self, tmp_path, max_sessions=2, renderer=None, port=0):
         if port:
             self.port = port
         else:
             s = socket.socket(); s.bind(("127.0.0.1", 0)); self.port = s.getsockname()[1]; s.close()
         self.url = f"http://127.0.0.1:{self.port}"
-        self.cf = CloudFace(SECRET, renderer or StubRenderer(), max_sessions=max_sessions,
-                            usage_path=tmp_path / "usage.json", swap_renderer=swap_renderer, modes=modes)
+        self.cf = CloudFace(SECRET, renderer or StubSwapRenderer(), max_sessions=max_sessions,
+                            usage_path=tmp_path / "usage.json")
         self.loop = asyncio.new_event_loop()
         self.started = threading.Event()
         threading.Thread(target=self._run, daemon=True).start()
@@ -93,66 +91,54 @@ def test_code_saved_encrypted(tmp_path, server):
         cloud.save_code(codes.make_code(SECRET, server.url, "Old", 1, -1), root=tmp_path)
 
 
-# ---------- cropping maths ----------
-def test_crop_and_paste_back_line_up(face):
-    img, lm = face
-    m = cloud.crop_matrix(lm, 512, **cloud.SOURCE_CROP)
-    eyes = (lm[468, :2] + lm[473, :2]) / 2
-    e = m[:, :2] @ eyes + m[:, 2]
-    assert 180 < e[0] < 330 and 150 < e[1] < 300, e            # face centred in the crop
-    crop512 = cloud.crop(img, m, 512)
-    assert tracking.detect_once(crop512) is not None            # still a clear face
-    pb = cloud.PasteBack(img, m, 384)
-    back = pb.apply(cv2.resize(crop512, (384, 384), interpolation=cv2.INTER_AREA))
-    assert np.abs(back.astype(int) - img.astype(int)).mean() < 2.0   # pasting the same face changes nothing
+# ---------- the server offers Face Swap only ----------
+def test_server_reports_face_swap_only(server):
+    import json, urllib.request
+    with urllib.request.urlopen(server.url + "/health", timeout=5) as r:
+        h = json.loads(r.read())
+    assert h["ok"] and h["modes"] == ["swap"]
 
 
-# ---------- live ----------
-def _pipeline(face, tmp_path, monkeypatch, code):
-    from mirrorcall.pipeline import Pipeline, PipelineConfig
-    from test_pipeline_ui import FakeCamera
-    monkeypatch.setattr(cloud, "load_code", lambda root=None: code)
-    img, lm = face
-    cfg = PipelineConfig(fps=20, virtual_camera=False, quality="medium")
-    return Pipeline(cfg, img, lm, engine_name="cloud_face", source_factory=lambda: FakeCamera(img))
+def test_old_app_asking_for_twin_mode_is_told_to_update(server):
+    c = cloud.CloudClient(server.url, server.code().token, mode="face")
+    try:
+        assert c.ready.wait(10)
+        assert c.dead and "only offers Face Swap" in c.error, c.error
+    finally:
+        c.close()
 
 
-def test_live_call_through_cloud(face, tmp_path, monkeypatch, server):
-    p = _pipeline(face, tmp_path, monkeypatch, server.code())
-    p.start()
-    time.sleep(4)
-    s = p.stats
-    eng = p._engine
-    st = eng.stats if hasattr(eng, "stats") else {}
-    out, _, _ = p.latest()
-    p.stop()
-    assert s.error is None, s.error
-    assert s.engine == "cloud_face" and not s.notice, s.notice
-    assert st["frames"] > 30, st                     # faces really came back from the server
-    assert st["delay_ms"] < 300
-    assert out is not None and out.shape == (720, 1280, 3) and s.fps > 12
-    for _ in range(50):                              # the server notices the closed session
-        if server.cf.sessions == 0:
-            break
-        time.sleep(0.1)
-    assert server.cf.sessions == 0                   # session closed cleanly
-    assert server.cf.usage.used_h("Acme") > 0        # time is counted for the customer
+def test_swap_models_that_fail_to_load_give_a_clear_message(tmp_path):
+    s = LiveServer(tmp_path)
+    s.cf._renderer = None                                   # as on a fresh server: load on first use
+
+    def broken():
+        raise RuntimeError("model file missing")
+    import cloudface.server as srv
+    old = srv.make_renderer
+    srv.make_renderer = broken
+    try:
+        c = cloud.CloudClient(s.url, s.code().token)
+        assert c.ready.wait(10)
+        assert c.dead and "could not start Face Swap" in c.error, c.error
+        c.close()
+    finally:
+        srv.make_renderer = old
+        s.stop()
 
 
-def test_wrong_code_uses_standard(face, tmp_path, monkeypatch, server):
+# ---------- limits ----------
+def test_wrong_code_refused(face, server):
     bad = codes.parse_code(codes.make_code("not-the-seller-secret-123", server.url, "Fake", 99, 30))
-    p = _pipeline(face, tmp_path, monkeypatch, bad)
-    p.start()
-    time.sleep(2.5)
-    s = p.stats
-    p.stop()
-    assert s.error is None and s.engine == "lite" and "not valid" in s.notice and s.fps > 10
+    eng = CloudSwapEngine(code=bad)
+    with pytest.raises(EngineUnavailable, match="not valid"):
+        eng.load_reference(*face)
 
 
 def test_hours_used_up_refused(face, server):
     c = server.code("Spent", hours=0.5)
     server.cf.usage.add("Spent", 0.6 * 3600)
-    eng = CloudFaceEngine(code=c)
+    eng = CloudSwapEngine(code=c)
     with pytest.raises(EngineUnavailable, match="used up"):
         eng.load_reference(*face)
 
@@ -160,9 +146,9 @@ def test_hours_used_up_refused(face, server):
 def test_server_full_refused(face, tmp_path):
     s = LiveServer(tmp_path, max_sessions=1)
     try:
-        a = CloudFaceEngine(code=s.code())
+        a = CloudSwapEngine(code=s.code())
         a.load_reference(*face)
-        b = CloudFaceEngine(code=s.code("Other"))
+        b = CloudSwapEngine(code=s.code("Other"))
         with pytest.raises(EngineUnavailable, match="full"):
             b.load_reference(*face)
         a.close()
@@ -170,37 +156,28 @@ def test_server_full_refused(face, tmp_path):
         s.stop()
 
 
-def test_cloud_drops_mid_call_switches_to_standard(face, tmp_path, monkeypatch):
-    s = LiveServer(tmp_path)
-    p = _pipeline(face, tmp_path, monkeypatch, s.code())
-    p.start()
-    time.sleep(2.5)
-    assert p.stats.engine == "cloud_face"
-    s.stop()                                          # GPU server dies / internet lost
-    time.sleep(6)
-    st = p.stats
-    out, _, _ = p.latest()
-    p.stop()
-    assert st.error is None, st.error
-    assert st.engine == "lite" and "switched to Standard" in st.notice
-    assert out is not None and st.fps > 10            # the call kept going
+def test_time_is_counted_and_session_closes(face, server):
+    eng = CloudSwapEngine(code=server.code())
+    eng.load_reference(*face)
+    img = face[0]
+    t0 = time.time()
+    while time.time() - t0 < 2.5:
+        eng.feed_camera(img, face[1])
+        eng.render(face[1], None)
+        time.sleep(0.05)
+    assert eng.stats["frames"] > 10, eng.stats
+    eng.close()
+    for _ in range(50):
+        if server.cf.sessions == 0:
+            break
+        time.sleep(0.1)
+    assert server.cf.sessions == 0                   # session closed cleanly
+    assert server.cf.usage.used_h("Acme") > 0        # time is counted for the customer
 
 
-def test_connection_test_passes_and_enables_cloud(server, monkeypatch):
-    from mirrorcall.config import Settings
-    monkeypatch.setattr(cloud, "load_code", lambda root=None: server.code())
-    r = upgrades.test_cloud_face(seconds=3.0)
-    assert r.ok, r.message
-    assert r.fps >= 15 and "hours left" in r.message
-    s = Settings()
-    assert upgrades.best_engine(s, "") == "lite"          # not used before the test is saved
-    upgrades.save_test(s, r, "")
-    assert upgrades.best_engine(s, "") == "cloud_face"     # now used automatically
-
-
-def test_connection_test_fails_cleanly_when_offline(monkeypatch):
+def test_connection_test_fails_cleanly_when_offline():
     c = codes.parse_code(codes.make_code(SECRET, "http://127.0.0.1:9", "X", 1, 1))
-    r = upgrades.test_cloud_face(code=c, seconds=1.0)
+    r = upgrades.test_cloud(code=c, seconds=1.0)
     assert not r.ok and "Can't reach" in r.message
 
 
@@ -213,31 +190,38 @@ def _wait(page, app):
         time.sleep(0.05)
 
 
-def test_page_activate_code_end_to_end(server, monkeypatch, tmp_path):
+def test_page_activate_code_end_to_end(server, monkeypatch):
     from PySide6.QtWidgets import QApplication
+    from mirrorcall import faceswap as _fs
     from mirrorcall.ui.state import AppState
     from mirrorcall.ui.upgradespage import UpgradesPage
     app = QApplication.instance() or QApplication([])
+    monkeypatch.setattr(_fs, "models_ready", lambda root=None, files=None: False)   # no laptop Face Swap
     real = upgrades.test_cloud
-    monkeypatch.setattr(upgrades, "test_cloud", lambda mode, **k: real(mode, code=cloud.load_code(), seconds=2.0))
+    monkeypatch.setattr(upgrades, "test_cloud", lambda code=None, **k: real(code=cloud.load_code(), seconds=2.0))
     cloud.forget_code()
     st = AppState()
-    st.settings.face_swap_only = False          # the (hidden) Cloud Face twin mode still works
     st._gpus = []
+    (st.settings.extra or {}).pop("engine_tests", None)
     page = UpgradesPage(st, lambda: None)
     page.show()
-    assert page.code_row.isVisible() and page.cloud["cloud_face"][1].isVisible()
-    page.code_edit.setText("not a code")
-    page.activate_btn.click()
-    assert "not a MirrorCall Cloud Face code" in page.cloud_lbl.text()
-    page.code_edit.setText(codes.make_code(SECRET, server.url, "Acme Ltd", 10, 30))
-    page.activate_btn.click()
-    _wait(page, app)
-    assert "Cloud Face is active for Acme Ltd" in page.cloud_lbl.text(), page.cloud_lbl.text()
-    assert not page.code_row.isVisible() and page.face_actions.isVisible()
-    assert st.chosen_engine() == "cloud_face"
-    page.face_remove_btn.click()
-    assert cloud.load_code() is None and st.chosen_engine() == "lite"
-    assert page.code_row.isVisible()
-    page.close()
-    cloud.forget_code()
+    try:
+        assert page.code_row.isVisible() and st.chosen_engine() is None
+        page.code_edit.setText("not a code")
+        page.activate_btn.click()
+        assert "not a MirrorCall" in page.cloud_lbl.text(), page.cloud_lbl.text()
+        page.code_edit.setText(codes.make_code(SECRET, server.url, "Acme Ltd", 10, 30))
+        page.activate_btn.click()
+        _wait(page, app)
+        assert "Acme Ltd" in page.cloud_lbl.text() and "active" in page.cloud_lbl.text(), page.cloud_lbl.text()
+        assert not page.code_row.isVisible() and page.face_actions.isVisible()
+        assert st.chosen_engine() == "cloud_swap"
+        assert "Face Swap" in page.now_lbl.text(), page.now_lbl.text()
+        page.face_remove_btn.click()
+        assert cloud.load_code() is None and st.chosen_engine() is None
+        assert page.code_row.isVisible()
+    finally:
+        page.close()
+        (st.settings.extra or {}).pop("engine_tests", None)
+        st.settings.save()
+        cloud.forget_code()

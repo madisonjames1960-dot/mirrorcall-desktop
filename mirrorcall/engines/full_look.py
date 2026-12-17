@@ -13,11 +13,12 @@ import asyncio
 import json
 import logging
 import os
+import re
 import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Dict, Optional
+from typing import Callable, Dict, Optional, Tuple
 
 import cv2
 import numpy as np
@@ -27,19 +28,22 @@ from .base import EngineParams, EngineUnavailable, TwinEngine
 
 log = logging.getLogger(__name__)
 
-MODEL = "lucy-2.1"                    # Decart's realtime model with character reference
+MODEL = "lucy-2.6"                    # Decart's newest realtime model with character reference
 PROMPT = "Substitute the character in the video with the person in the reference image."
 SEND_W, SEND_H = 1280, 720            # what Decart expects (16:9)
 CONNECT_WAIT_S = 40
 STALL_S = 6
 KEY_FILE = "decart_key.txt"            # older versions
-STORE_FILE = "full_look.json"           # {"platform": "fal", "keys": {"fal": "...", "decart": "..."}}
+STORE_FILE = "full_look.json"           # {"platform": "fal", "keys": {...}, "models": {"fal": "...", ...}}
 
 
 # ---------- platforms (plug-ins) ----------
-# Each platform that rents a live "whole look" model is one entry here plus one small backend class with
-# start(timeout) / send(rgb) / close() and the on_frame/on_tick/on_state/on_error callbacks.
+# Each platform that rents a live "photo to video" model is one entry here plus one small backend class:
+#   Backend(api_key, ref_jpeg, on_frame, on_tick, on_state, on_error, model=...)
+#   .start(timeout) / .send(rgb) / .close()
+# on_frame(rgb) gives each redrawn picture back; on_error(text) reports a problem in plain words.
 # Adding a new platform later = add a backend + one entry; the rest of MirrorCall stays the same.
+# Each platform lists the models it offers; the first one is the default.
 @dataclass(frozen=True)
 class Platform:
     id: str
@@ -47,15 +51,28 @@ class Platform:
     key_page: str
     price: str
     backend: Callable[[], type]
+    models: Tuple[Tuple[str, str], ...] = ()          # (model id, name people see)
+
+    @property
+    def default_model(self) -> str:
+        return self.models[0][0] if self.models else ""
+
+    @property
+    def short(self) -> str:
+        return self.title.split(" (")[0]
 
 
 PLATFORMS: Dict[str, Platform] = {
-    "fal": Platform("fal", "fal.ai - Decart Lucy 2.6", "https://fal.ai/dashboard/keys",
-                    "about $0.02 per second (fal.ai price)", lambda: _fal_backend()),
-    "decart": Platform("decart", "Decart - Lucy 2.1 (direct)", "https://platform.decart.ai",
-                       "billed per second by Decart", lambda: DecartBackend),
+    "fal": Platform("fal", "fal.ai", "https://fal.ai/dashboard/keys",
+                    "about $0.02 per second (fal.ai price)", lambda: _fal_backend(),
+                    (("decart/lucy-2-6", "Lucy 2.6 (newest)"), ("decart/lucy-2-5", "Lucy 2.5"))),
+    "decart": Platform("decart", "Decart (direct)", "https://platform.decart.ai",
+                       "about $0.02 per second (Decart price)", lambda: DecartBackend,
+                       (("lucy-2.6", "Lucy 2.6 (newest)"), ("lucy-latest", "Lucy - always the latest"),
+                        ("lucy-2.5", "Lucy 2.5"), ("lucy-2.1", "Lucy 2.1 (older)"))),
 }
 DEFAULT_PLATFORM = "fal"
+_MODEL_OK = re.compile(r"^[a-z0-9][a-z0-9./-]{1,79}$")
 
 
 def _fal_backend():
@@ -114,6 +131,27 @@ def set_platform(platform: str, root: Optional[Path] = None) -> None:
         raise ValueError(f"Unknown platform: {platform}")
     d = _read_store(root)
     d["platform"] = platform
+    _write_store(d, root)
+
+
+def current_model(root: Optional[Path] = None, platform: Optional[str] = None) -> str:
+    """The model chosen for a platform (a saved choice that platform no longer offers falls back)."""
+    platform = platform or current_platform(root)
+    plat = PLATFORMS[platform]
+    env = os.environ.get("MIRRORCALL_FULLLOOK_MODEL", "").strip()
+    ids = [m for m, _ in plat.models]
+    if env in ids:
+        return env
+    m = (_read_store(root).get("models", {}) or {}).get(platform, "")
+    return m if m in ids else plat.default_model
+
+
+def set_model(model: str, root: Optional[Path] = None, platform: Optional[str] = None) -> None:
+    platform = platform or current_platform(root)
+    if model not in [m for m, _ in PLATFORMS[platform].models] or not _MODEL_OK.match(model):
+        raise ValueError(f"Unknown model for {platform}: {model}")
+    d = _read_store(root)
+    d.setdefault("models", {})[platform] = model
     _write_store(d, root)
 
 
@@ -195,8 +233,9 @@ class DecartBackend:
     on_state(text), on_error(text)."""
 
     def __init__(self, api_key: str, ref_jpeg: bytes, on_frame, on_tick, on_state, on_error,
-                 base_url: str = "wss://api.decart.ai"):
+                 base_url: str = "wss://api.decart.ai", model: str = MODEL):
         self.api_key, self.ref = api_key, ref_jpeg
+        self.model = model or MODEL
         self.on_frame, self.on_tick, self.on_state, self.on_error = on_frame, on_tick, on_state, on_error
         self.base_url = base_url
         self.loop: Optional[asyncio.AbstractEventLoop] = None
@@ -243,7 +282,7 @@ class DecartBackend:
 
         def on_remote(remote_track, *_):
             asyncio.ensure_future(self._read(remote_track))
-        opts = RealtimeConnectOptions(model=models.realtime(MODEL), on_remote_stream=on_remote,
+        opts = RealtimeConnectOptions(model=models.realtime(self.model), on_remote_stream=on_remote,
                                       initial_state=ModelState(prompt=Prompt(text=PROMPT, enhance=True),
                                                                image=self.ref))
         self.client = await RealtimeClient.connect(base_url=self.base_url, api_key=self.api_key,
@@ -316,13 +355,12 @@ def _card(text: str, w: int = 1280, h: int = 720) -> np.ndarray:
 
 class FullLookEngine(TwinEngine):
     name = "full_look"
-    title = "Full Look (Decart)"
+    title = "Full Look"
     description = "The photo takes over your whole look - face, hair, head and body - live."
-    rank = 30
     wants_camera = True
     real_scene = True
     needs_test = True
-    style_body = False              # Decart already redraws the whole person
+    style_body = False              # the platform already redraws the whole person
 
     @classmethod
     def availability(cls) -> Optional[str]:
@@ -341,9 +379,11 @@ class FullLookEngine(TwinEngine):
             return "Add your API key on the Upgrades page to use Full Look."
         return None
 
-    def __init__(self, quality: str = "medium", key: Optional[str] = None,
-                 backend_factory: Optional[Callable[..., object]] = None, platform: Optional[str] = None):
+    def __init__(self, key: Optional[str] = None,
+                 backend_factory: Optional[Callable[..., object]] = None, platform: Optional[str] = None,
+                 model: Optional[str] = None):
         self.platform = platform or current_platform()
+        self.model = model or current_model(platform=self.platform)
         self.key = key if key is not None else load_key(platform=self.platform)
         self._factory = backend_factory or PLATFORMS[self.platform].backend()
         self.backend = None
@@ -382,10 +422,11 @@ class FullLookEngine(TwinEngine):
     # --- engine interface ---
     def load_reference(self, rgb, landmarks) -> None:
         if not self.key:
-            raise EngineUnavailable(f"Add your {PLATFORMS[self.platform].title.split(' - ')[0]} API key on the "
+            raise EngineUnavailable(f"Add your {PLATFORMS[self.platform].short} API key on the "
                                     "Upgrades page to use Full Look.")
         ref = reference_jpeg(rgb, landmarks)
-        self.backend = self._factory(self.key, ref, self._on_frame, self._on_tick, self._on_state, self._on_error)
+        self.backend = self._factory(self.key, ref, self._on_frame, self._on_tick, self._on_state, self._on_error,
+                                     model=self.model)
         self._t_start = time.time()
         self.backend.start(CONNECT_WAIT_S)
 
@@ -396,7 +437,7 @@ class FullLookEngine(TwinEngine):
         if self.backend is None:
             return
         now = time.time()
-        if now < self._next_send:                  # Decart runs at 30 pictures a second
+        if now < self._next_send:                  # Lucy runs at 30 pictures a second
             return
         self._next_send = now + 1 / 30
         self.backend.send(fit_16x9(rgb))

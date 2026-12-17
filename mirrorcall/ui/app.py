@@ -13,7 +13,7 @@ from ..paths import log_file
 from .pages import DashboardPage, LivePage, SettingsPage, StudioPage
 from .state import AppState
 from .upgradespage import UpgradesPage
-from .widgets import STYLE, label
+from .widgets import apply_theme, label
 
 
 def setup_logging():
@@ -77,7 +77,7 @@ def run() -> int:
     setup_logging()
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
-    app.setStyleSheet(STYLE)
+    apply_theme(app)
     try:
         st = AppState()
     except Exception as e:

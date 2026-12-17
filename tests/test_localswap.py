@@ -114,9 +114,9 @@ def test_live_session_with_laptop_test(face, monkeypatch):
     monkeypatch.setattr(LocalSwapEngine, "availability", classmethod(lambda cls: None))
     import mirrorcall.engines as E
     monkeypatch.setitem(E.ENGINES, "local_swap", type("FastLocal", (LocalSwapEngine,), {
-        "__init__": lambda self, quality="medium": LocalSwapEngine.__init__(self, quality, FakeSwapper)}))
+        "__init__": lambda self: LocalSwapEngine.__init__(self, FakeSwapper)}))
     img, lm = face
-    p = Pipeline(PipelineConfig(fps=20, virtual_camera=False, quality="medium"), img, lm,
+    p = Pipeline(PipelineConfig(fps=20, virtual_camera=False), img, lm,
                  engine_name="local_swap", source_factory=lambda: FakeCamera(img))
     p.start()
     first = None
@@ -139,12 +139,17 @@ def test_live_session_with_laptop_test(face, monkeypatch):
     assert (last == (255, 0, 255)).all(axis=2).sum() > 1000   # swapped pictures are what is sent
 
 
-def test_laptop_test_only_used_when_switched_on(monkeypatch):
+def test_laptop_test_only_beats_the_cloud_when_switched_on(monkeypatch):
+    from mirrorcall.engines.cloud_swap import CloudSwapEngine
     monkeypatch.setattr(LocalSwapEngine, "availability", classmethod(lambda cls: None))
     s = Settings()
-    assert upgrades.best_engine(s, "") == "lite"
+    s.extra = {}
+    assert upgrades.swap_engine(s) == "local_swap"         # nothing else set up: the laptop test
+    monkeypatch.setattr(CloudSwapEngine, "availability", classmethod(lambda cls: None))
+    s.extra = {"engine_tests": {"cloud_swap": {"engine": "cloud_swap", "ok": True, "fps": 20}}}
+    assert upgrades.swap_engine(s) == "cloud_swap"         # the cloud wins once it passed its test
     s.local_swap_test = True
-    assert upgrades.best_engine(s, "") == "local_swap"
+    assert upgrades.swap_engine(s) == "local_swap"         # unless the laptop test box is ticked
 
 
 def test_missing_files_shows_connecting_not_real_face(face, tmp_path, monkeypatch):
@@ -152,7 +157,7 @@ def test_missing_files_shows_connecting_not_real_face(face, tmp_path, monkeypatc
     from test_pipeline_ui import FakeCamera
     monkeypatch.setattr(faceswap, "models_dir", lambda: tmp_path)
     img, lm = face
-    p = Pipeline(PipelineConfig(fps=20, virtual_camera=False, quality="medium"), img, lm,
+    p = Pipeline(PipelineConfig(fps=20, virtual_camera=False), img, lm,
                  engine_name="local_swap", source_factory=lambda: FakeCamera(img))
     p.start()
     time.sleep(2)
@@ -182,7 +187,7 @@ def test_page_download_then_switch_on(monkeypatch, tmp_path):
     from mirrorcall import cloud
     cloud.forget_code()
     st = AppState()
-    st.settings.face_swap_only = True
+    (st.settings.extra or {}).pop("engine_tests", None)
     st._gpus = []
     page = UpgradesPage(st, lambda: None)
     page.show()

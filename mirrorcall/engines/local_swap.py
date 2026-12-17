@@ -32,11 +32,10 @@ class LocalSwapEngine(TwinEngine):
     name = "local_swap"
     title = "Face Swap test (this laptop, slow)"
     description = "Free preview of Face Swap on this computer. Slow; for checking the look, not for calls."
-    rank = -1                 # never picked automatically - only when you switch the test on
     wants_camera = True
     real_scene = True
 
-    def __init__(self, quality: str = "medium", swapper_factory=None):
+    def __init__(self, swapper_factory=None):
         self._factory = swapper_factory or faceswap.LocalSwapper
         self.sw = None
         self._last = _card("Preparing Face Swap test...")
