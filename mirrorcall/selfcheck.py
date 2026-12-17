@@ -58,6 +58,33 @@ def _check_body_tracking() -> str:
     return "body tracking works"
 
 
+def _check_background() -> str:
+    """Your own background picture needs MediaPipe's selfie model inside the built app."""
+    import numpy as np
+
+    from .background import Backdrop, cover
+    from .samples import sample_face
+
+    frame = cover(sample_face(), 1280, 720)
+    pic = np.zeros((720, 1280, 3), np.uint8)
+    pic[:] = (20, 200, 60)                          # plain green background
+    b = Backdrop()
+    try:
+        b.set_image(pic)
+        out = b.apply(frame)
+        if b.error:
+            raise RuntimeError(b.error)
+    finally:
+        b.close()
+    corner = out[:60, :60].reshape(-1, 3).mean(0)   # top corner is room, so it must now be green
+    if not (corner[1] > 150 and corner[0] < 80):
+        raise RuntimeError(f"background was not replaced (corner colour {corner.round()})")
+    face = out[300:360, 610:670].astype(int) - frame[300:360, 610:670].astype(int)
+    if abs(face).mean() > 12:
+        raise RuntimeError("the person was covered by the background")
+    return "background picture works"
+
+
 def _check_full_look_parts() -> str:
     """Full Look needs LiveKit's native video library and Decart's connector inside the built app."""
     import asyncio
@@ -180,6 +207,7 @@ CHECKS: list[tuple[str, Callable[[], str]]] = [
     ("assets", _check_assets),
     ("face_tracking", _check_face_tracking),
     ("body_tracking", _check_body_tracking),
+    ("background", _check_background),
     ("full_look_parts", _check_full_look_parts),
     ("window", _check_window),
 ]

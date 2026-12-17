@@ -11,6 +11,9 @@ result to Zoom, Teams or Meet as a normal camera (OBS Virtual Camera). There are
 A small, faint tag in the corner of the video ("Digital twin" by default) tells people they are seeing a
 digital twin. In Settings you can change its words and pick which corner it sits in.
 
+In Twin Studio you can also put a picture of your choice behind you. fal.ai and Decart can only
+change a background from words, so MirrorCall does this part on your laptop, for free.
+
 ---
 
 ## 1. Install (customers)
@@ -104,6 +107,7 @@ shown.
 | Full Look via fal.ai and Decart | Built and tested with stand-ins; **not yet tested live** against fal.ai or Decart |
 | Hold and reconnect (real face never shown) | Built and tested |
 | Digital twin tag on every frame | Built and tested |
+| Your own background picture (Twin Studio, both looks, on the laptop) | Built and tested |
 | OBS Virtual Camera output | Built and tested on Windows (GitHub build machine) |
 | VB-CABLE audio routing, lip sync, noise gate | Built and tested (logic) |
 
@@ -142,7 +146,8 @@ mirrorcall/
   engines/         the looks: local_swap.py, cloud_swap.py, full_look.py (+ fal_lucy.py), hold.py
   faceswap.py      the Face Swap model code (laptop test and cloud server)
   body.py          skin match for neck, arms and hands
-  pipeline.py      camera -> tracking -> look -> tag -> outputs (own thread)
+  pipeline.py      camera -> tracking -> look -> background -> tag -> outputs (own thread)
+  background.py    your own background picture behind you (MediaPipe selfie outline, on the laptop)
   compositor.py    1280x720 output + tag
   sync.py          audio/video timing
   audio.py         mic -> clean-up -> virtual cable

@@ -94,6 +94,17 @@ class AppState:
         self._ref_cache = None
         self.settings.save()
 
+    def background_image(self):
+        """The saved background picture (RGB), or None to show the real room."""
+        if not self.settings.custom_background:
+            return None
+        from ..background import load_saved
+        img = load_saved()
+        if img is None:                      # file gone: fall back to the real room
+            self.settings.custom_background = False
+            self.settings.save()
+        return img
+
     def engine_params(self) -> EngineParams:
         return EngineParams()
 
@@ -115,7 +126,8 @@ class AppState:
                              extra_video_delay_ms=s.extra_video_delay_ms,
                              params=self.engine_params(), smoothing=s.smoothing,
                              skin_match=bool(s.skin_match), disclosure_text=s.disclosure_text,
-                             disclosure_corner=s.disclosure_corner)
+                             disclosure_corner=s.disclosure_corner,
+                             background=self.background_image())
         self.pipeline = Pipeline(cfg, prof[1], prof[2], engine_name=engine)
         self.audio = AudioRouter(s.mic_device, s.audio_out_device, processing=s.voice_processing,
                                  gate_db=s.noise_gate_db)

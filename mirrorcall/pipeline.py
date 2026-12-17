@@ -1,4 +1,4 @@
-"""The live video pipeline: camera -> face tracking -> Face Swap / Full Look -> sync -> outputs.
+"""The live video pipeline: camera -> face tracking -> Face Swap / Full Look -> your background -> sync -> outputs.
 
 Runs in its own thread. The UI only reads the latest frames and stats, so the app stays responsive.
 """
@@ -19,6 +19,7 @@ import cv2
 import numpy as np
 
 from . import tracking
+from .background import Backdrop
 from .compositor import Compositor
 from .engines import EngineParams, create as create_engine
 from .engines.hold import HoldEngine
@@ -70,6 +71,7 @@ class PipelineConfig:
     skin_match: bool = True        # Face Swap: neck, arms and hands take the reference photo's skin colour
     disclosure_text: str = "Digital twin"
     disclosure_corner: str = "top-right"
+    background: Optional[np.ndarray] = None   # your own background picture (RGB); None = your real room
 
 
 @dataclass
@@ -118,6 +120,10 @@ class Pipeline:
         self._held: Optional[str] = None  # Face Swap engine we are reconnecting to
         self._swap_in = None              # reconnected engine, ready to use
         self._last_good: Optional[np.ndarray] = None
+        self._backdrop = Backdrop()
+        self._backdrop.set_image(config.background)
+        self._bg_in = None                # last picture the background was put behind
+        self._bg_out = None
         self._nframe = 0
         self.on_metrics: Optional[Callable[[Optional[tracking.FaceMetrics]], None]] = None
 
@@ -145,6 +151,12 @@ class Pipeline:
             if smoothing is not None:
                 self.cfg.smoothing = smoothing
                 self._filter.min_cutoff, self._filter.beta = smoothing_to_params(smoothing)
+
+    def set_background(self, rgb: Optional[np.ndarray]) -> None:
+        """Change the background picture during a call (None = your real room). Shows on the next picture."""
+        self.cfg.background = rgb
+        self._backdrop.set_image(rgb)
+        self._bg_in = None
 
     def set_audio_latency(self, seconds: float) -> None:
         self.sync.set_audio_latency(seconds)
@@ -200,6 +212,7 @@ class Pipeline:
             self.stats.error = str(e)
         finally:
             self._held = None
+            self._backdrop.close()
             if self._body is not None:
                 self._body.close()
                 self._body = None
@@ -279,6 +292,7 @@ class Pipeline:
             self.stats.calibrated = self._engine_name != "hold" and bool(self._engine.calibrated)
             if self._engine_name != "hold":
                 twin = self._style_body(twin, rgb, lm)
+                twin = self._put_background(twin)
                 self._last_good = twin
             t2 = time.perf_counter()
             out = self._compositor.compose(twin, label=True,   # disclosure tag always on
@@ -396,6 +410,17 @@ class Pipeline:
         if self._body.error:
             self.stats.notice = self._body.error
         return out if out is not None else twin
+
+    def _put_background(self, twin):
+        """Your background picture behind you (on this laptop, both looks). Done once per new picture."""
+        if not self._backdrop.has_image:
+            return twin
+        if twin is not self._bg_in or self._bg_out is None:
+            self._bg_in = twin
+            self._bg_out = self._backdrop.apply(twin)
+        if self._backdrop.error:
+            self.stats.notice = self._backdrop.error
+        return self._bg_out
 
     def _fallback_render(self, err: Exception, lm, params):
         """The engine failed in the middle of a call: hold the last picture and reconnect."""

@@ -206,9 +206,35 @@ class StudioPage(QWidget):
         self.skin_box.setChecked(bool(st.settings.skin_match))
         self.skin_box.toggled.connect(self.skin_changed)
         l6.addWidget(self.skin_box)
-        l6.addWidget(label("Your real body, clothes and room stay as they are and move exactly as you move. "
+        l6.addWidget(label("Your real body and clothes stay as they are and move exactly as you move. "
                            "Changes apply to your next live session.", "muted"))
         lay.addWidget(g6)
+
+        # background picture (both looks)
+        g7 = QGroupBox("Background (optional)")
+        l7 = QHBoxLayout(g7)
+        self.bg_view = VideoView("Your real room", 260, 146)
+        self.bg_view.setMaximumWidth(320)
+        r7 = QVBoxLayout()
+        r7.addWidget(label("Put a picture of your choice behind you, with Face Swap and Full Look. "
+                           "It is done on this computer, so it costs nothing. Best: a wide (16:9) picture, "
+                           "at least 1280 x 720. You can change it during a call.", "muted"))
+        brow = QHBoxLayout()
+        bg_pick = QPushButton("Choose background...")
+        bg_pick.clicked.connect(self.choose_background)
+        self.bg_clear = QPushButton("Use my real room")
+        self.bg_clear.clicked.connect(self.clear_background)
+        brow.addWidget(bg_pick)
+        brow.addWidget(self.bg_clear)
+        brow.addStretch()
+        r7.addLayout(brow)
+        self.bg_msg = label("", "muted")
+        r7.addWidget(self.bg_msg)
+        r7.addStretch()
+        l7.addWidget(self.bg_view)
+        l7.addLayout(r7)
+        lay.addWidget(g7)
+        self.show_background(st.background_image())
 
         lay.addStretch()
         QVBoxLayout(self).addWidget(frame)
@@ -225,6 +251,42 @@ class StudioPage(QWidget):
     def skin_changed(self, on: bool):
         self.st.settings.skin_match = bool(on)
         self.st.settings.save()
+
+    def choose_background(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Choose your background", str(Path.home()),
+                                              "Images (*.jpg *.jpeg *.png *.bmp *.webp)")
+        if path:
+            self.load_background(path)
+
+    def load_background(self, path: str):
+        from ..background import save_background
+        rgb, msg = save_background(path)
+        if rgb is None:
+            self.bg_msg.setText(f"<span style='color:#FF7B7B'>{msg}</span>")
+            return
+        self.st.settings.custom_background = True
+        self.st.settings.save()
+        if self.st.pipeline:
+            self.st.pipeline.set_background(rgb)     # changes at once in a running call
+        self.show_background(rgb)
+        self.bg_msg.setText(f"<span style='color:#6EE7A8'>{msg}</span>")
+
+    def clear_background(self):
+        from ..background import remove_saved
+        remove_saved()
+        self.st.settings.custom_background = False
+        self.st.settings.save()
+        if self.st.pipeline:
+            self.st.pipeline.set_background(None)
+        self.show_background(None)
+        self.bg_msg.setText("Your real room will show behind you.")
+
+    def show_background(self, rgb):
+        if rgb is None:
+            self.bg_view.clear_frame()
+        else:
+            self.bg_view.show_frame(rgb)
+        self.bg_clear.setEnabled(rgb is not None)
 
     def choose_photo(self):
         path, _ = QFileDialog.getOpenFileName(self, "Choose your photo", str(Path.home()),
@@ -728,6 +790,10 @@ class SettingsPage(QWidget):
         self.st.stop_session()
         n = self.st.profiles.delete_all()
         self.st.set_active(None)
+        from ..background import remove_saved
+        remove_saved()
+        self.st.settings.custom_background = False
+        self.st.settings.save()
         bench = data_dir() / "benchmark.json"  # left by older versions
         if bench.exists():
             bench.unlink()

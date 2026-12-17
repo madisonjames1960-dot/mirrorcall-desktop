@@ -40,6 +40,7 @@ class Settings:
     call_server: str = "https://mirrorcall.site"  # MirrorCall Calls server (Start call button)
     disclosure_text: str = "Digital twin"     # wording of the small on-video tag (can't be blank)
     disclosure_corner: str = "top-right"      # where the tag sits: top-right, top-left, bottom-right, bottom-left
+    custom_background: bool = False           # put my own background picture behind me (picture kept in the app folder)
 
     # audio processing
     voice_processing: bool = True             # noise gate + gain
@@ -86,6 +87,7 @@ class Settings:
             self.look_mode = "swap"
         from .compositor import clean_corner
         self.disclosure_corner = clean_corner(self.disclosure_corner)
+        self.custom_background = bool(self.custom_background)
         return self
 
     def save(self, path: Optional[Path] = None) -> None:

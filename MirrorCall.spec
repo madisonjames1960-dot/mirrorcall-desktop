@@ -18,6 +18,7 @@ a = Analysis(
     hiddenimports=[
         "mediapipe.python.solutions.face_mesh",
         "mediapipe.python.solutions.pose",
+        "mediapipe.python.solutions.selfie_segmentation",   # your own background picture
         "mediapipe.python.solutions.face_mesh_connections",
         "scipy.signal",
         "sounddevice", "_sounddevice_data",
