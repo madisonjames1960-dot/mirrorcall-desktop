@@ -6,5 +6,7 @@ export LIVEPORTRAIT_DIR=${LIVEPORTRAIT_DIR:-/workspace/LivePortrait}
 export PORT=${PORT:-8000}
 export MAX_SESSIONS=${MAX_SESSIONS:-2}
 export IDLE_STOP_MIN=${IDLE_STOP_MIN:-20}     # stop the GPU after 20 idle minutes (saves money)
+export CLOUDFACE_MODES=${CLOUDFACE_MODES:-face,swap}   # face = Twin mode, swap = Face Swap mode
+export SWAP_MODELS_DIR=${SWAP_MODELS_DIR:-/workspace/models}
 cd /workspace/MirrorCall
 python -m cloudface.server

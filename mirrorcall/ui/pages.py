@@ -128,7 +128,7 @@ class StudioPage(QWidget):
         self.photo_check = None
         self.camcheck = None
         self.live_passed = False
-        frame, lay = page_frame("Twin Studio", "Create your twin from your own photo, then tune how it moves.")
+        frame, lay = page_frame("Twin Studio", "Choose the face to show." if getattr(st.settings, "face_swap_only", False) else "Create your twin from your own photo, then tune how it moves.")
 
         # step 1 - photo
         g1 = QGroupBox("1. Your reference photo")
@@ -210,10 +210,11 @@ class StudioPage(QWidget):
         l4.addWidget(self.list)
         l4.addLayout(row)
         l4.addLayout(side_row)
-        l4.addWidget(label("Optional: add 1 or 2 photos of the same person with the head turned a quarter "
-                           "to the left and/or right. When you turn your head, the twin then shows the real "
-                           "side of the face instead of stretching the front photo. Same light and clothes "
-                           "as the front photo work best.", "muted"))
+        self._side_note = label("Optional: add 1 or 2 photos of the same person with the head turned a quarter "
+                                "to the left and/or right. When you turn your head, the twin then shows the real "
+                                "side of the face instead of stretching the front photo. Same light and clothes "
+                                "as the front photo work best.", "muted")
+        l4.addWidget(self._side_note)
         lay.addWidget(g4)
 
         # tuning
@@ -234,6 +235,24 @@ class StudioPage(QWidget):
             l5.addWidget(label(tip, "muted"), i, 2)
             w.valueChanged.connect(self.tuning_changed)
         lay.addWidget(g5)
+
+        # skin (Face Swap)
+        g6 = QGroupBox("Skin colour (Face Swap)")
+        l6 = QVBoxLayout(g6)
+        self.skin_box = QCheckBox("Match my neck, arms and hands to the skin colour of the face photo")
+        self.skin_box.setChecked(bool(getattr(s, "skin_match", True)))
+        self.skin_box.toggled.connect(self.skin_changed)
+        l6.addWidget(self.skin_box)
+        l6.addWidget(label("Your real body, clothes and room stay as they are and move exactly as you move. "
+                           "Changes apply to your next live session.", "muted"))
+        lay.addWidget(g6)
+
+        # Face Swap only: the Standard twin's settings are not used
+        if getattr(s, "face_swap_only", False):
+            g5.hide()
+            for b in (add_side, clear_side):
+                b.hide()
+            self._side_note.hide()
         lay.addStretch()
         QVBoxLayout(self).addWidget(frame)
         self.layout().setContentsMargins(0, 0, 0, 0)
@@ -245,6 +264,10 @@ class StudioPage(QWidget):
         self.update_create_enabled()
         self.name_edit.textChanged.connect(self.update_create_enabled)
         self.consent_box.toggled.connect(self.update_create_enabled)
+
+    def skin_changed(self, on: bool):
+        self.st.settings.skin_match = bool(on)
+        self.st.settings.save()
 
     def choose_photo(self):
         path, _ = QFileDialog.getOpenFileName(self, "Choose your photo", str(Path.home()),
@@ -612,7 +635,17 @@ class LivePage(QWidget):
     @staticmethod
     def _cloud_status(p) -> str:
         eng = getattr(p, "_engine", None)
-        st = getattr(eng, "stats", None) if getattr(eng, "name", "") == "cloud_face" else None
+        name = getattr(eng, "name", "")
+        if name == "local_swap":
+            s = eng.stats
+            return (f"<br>Face Swap test: {s.get('updates_per_s', 0)} updates/s "
+                    f"({s.get('swap_ms', 0)} ms each) - free laptop test, slower than the cloud")
+        if name == "full_look":
+            s = eng.stats
+            used = s.get("billed_s", 0)
+            return (f"<br>Full Look: {s.get('fps', 0)} pictures/s | used this session: {used // 60} min "
+                    f"{used % 60} s (paid per second on your account)")
+        st = getattr(eng, "stats", None) if name in ("cloud_face", "cloud_swap") else None
         if not st:
             return ""
         left = st.get("left_h")

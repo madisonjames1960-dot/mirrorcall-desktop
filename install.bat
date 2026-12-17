@@ -10,7 +10,7 @@ if not exist ".venv\Scripts\python.exe" py -3.12 -m venv .venv
 ".venv\Scripts\python.exe" -m pip install --upgrade pip
 ".venv\Scripts\python.exe" -m pip install -r requirements.txt
 if errorlevel 1 goto failed
-".venv\Scripts\python.exe" -c "import mediapipe, cv2, PySide6, pyvirtualcam, sounddevice, scipy, aiohttp; print('All parts installed OK')"
+".venv\Scripts\python.exe" -c "import mediapipe, cv2, PySide6, sounddevice, scipy, aiohttp, onnxruntime, livekit.rtc, pydantic, aiortc, av, fal_client; print('All parts installed OK')"
 if errorlevel 1 goto failed
 echo.
 echo Setup finished. Double-click run.bat to start MirrorCall.

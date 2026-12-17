@@ -6,6 +6,9 @@ from typing import Dict, Optional, Type
 from .base import EngineParams, EngineUnavailable, TwinEngine
 from .lite_warp import LiteWarpEngine
 from .cloud_face import CloudFaceEngine
+from .cloud_swap import CloudSwapEngine
+from .local_swap import LocalSwapEngine
+from .full_look import FullLookEngine
 
 
 class LivePortraitEngine(TwinEngine):
@@ -38,6 +41,9 @@ ENGINES: Dict[str, Type[TwinEngine]] = {
     LiteWarpEngine.name: LiteWarpEngine,
     LivePortraitEngine.name: LivePortraitEngine,
     CloudFaceEngine.name: CloudFaceEngine,
+    CloudSwapEngine.name: CloudSwapEngine,
+    LocalSwapEngine.name: LocalSwapEngine,
+    FullLookEngine.name: FullLookEngine,
 }
 
 

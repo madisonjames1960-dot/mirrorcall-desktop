@@ -137,9 +137,12 @@ class CloudClient:
 
     MAX_IN_FLIGHT = 2
 
-    def __init__(self, server: str, token: str, out_size: int = 384, quality: int = 80):
+    def __init__(self, server: str, token: str, out_size: int = 384, quality: int = 80, mode: str = "face",
+                 options: Optional[dict] = None):
         self.url = server.rstrip("/").replace("https://", "wss://").replace("http://", "ws://") + "/v1/session"
         self.token = token
+        self.mode = mode
+        self.options = dict(options or {})
         self.out_size, self.quality = out_size, quality
         self.error: Optional[str] = None
         self.ready = threading.Event()
@@ -163,13 +166,13 @@ class CloudClient:
         return self.error is not None
 
     # ----- calls from the app thread -----
-    def send_source(self, rgb512: np.ndarray) -> None:
-        self._submit(b"S" + jpeg(rgb512, 92))
+    def send_source(self, rgb512: np.ndarray, prefix: bytes = b"") -> None:
+        self._submit(b"S" + prefix + jpeg(rgb512, 92))
 
     def reset(self) -> None:
         self._submit(json.dumps({"type": "reset"}))
 
-    def send_frame(self, rgb256: np.ndarray) -> bool:
+    def send_frame(self, rgb256: np.ndarray, prefix: bytes = b"") -> bool:
         if self.dead or not self.source_ok.is_set():
             return False
         now = time.perf_counter()
@@ -182,7 +185,7 @@ class CloudClient:
             self._next_id += 1
             self._sent[fid] = now
         from cloudface.protocol import pack
-        self._submit(pack(b"D", fid, jpeg(rgb256, 75)))
+        self._submit(pack(b"D", fid, prefix + jpeg(rgb256, self.quality if prefix else 75)))
         return True
 
     def latest(self):
@@ -224,7 +227,8 @@ class CloudClient:
                 return
             self._ws = ws
             await ws.send_str(json.dumps({"type": "hello", "version": 1, "out_size": self.out_size,
-                                          "quality": self.quality}))
+                                          "quality": self.quality, "mode": self.mode,
+                                          "options": self.options}))
             async for msg in ws:
                 if msg.type == aiohttp.WSMsgType.TEXT:
                     m = json.loads(msg.data)

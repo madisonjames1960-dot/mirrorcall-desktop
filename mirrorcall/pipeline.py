@@ -21,6 +21,7 @@ import numpy as np
 from . import tracking
 from .compositor import Compositor
 from .engines import EngineParams, create as create_engine
+from .engines.hold import HoldEngine
 from .engines.lite_warp import LiteWarpEngine
 from .filters import OneEuroFilter, smoothing_to_params
 from .sync import DelayBuffer, SyncClock
@@ -58,6 +59,13 @@ def list_cameras(max_index: int = 5):
     return found
 
 
+def _title(engine_name: str) -> str:
+    """Readable engine name for messages, e.g. 'Face Swap test (this laptop, slow)'."""
+    from .engines import ENGINES
+    cls = ENGINES.get(engine_name)
+    return getattr(cls, "title", engine_name) if cls else engine_name
+
+
 @dataclass
 class PipelineConfig:
     camera_index: int = 0
@@ -70,6 +78,8 @@ class PipelineConfig:
     params: EngineParams = field(default_factory=EngineParams)
     smoothing: float = 0.5
     match_light: bool = True       # twin follows changes in your room's light
+    swap_only: bool = True         # Face Swap app: if Face Swap drops, show "Reconnecting" (never Standard)
+    skin_match: bool = True        # Face Swap: neck, arms and hands take the reference photo's skin colour
 
 
 @dataclass
@@ -121,6 +131,12 @@ class Pipeline:
         self._filter = OneEuroFilter(*smoothing_to_params(config.smoothing))
         self.quality = "medium" if config.quality == "auto" else config.quality
         self._engine = None
+        self._body = None                 # skin match worker (Face Swap)
+        self._body_in = None
+        self._held: Optional[str] = None  # Face Swap engine we are reconnecting to
+        self._swap_in = None              # reconnected engine, ready to use
+        self._last_good: Optional[np.ndarray] = None
+        self._nframe = 0
         self.on_metrics: Optional[Callable[[Optional[tracking.FaceMetrics]], None]] = None
 
     # ----- control -----
@@ -169,9 +185,13 @@ class Pipeline:
         except Exception as e:
             if self._engine_name == "lite":
                 raise
+            if self._swap_only_for(self._engine_name):
+                log.warning("Face Swap %s could not start: %s", self._engine_name, e)
+                return self._hold(self._engine_name, f"Face Swap could not connect yet - retrying. ({e})",
+                                  "Connecting to Face Swap...")
             # the chosen engine can't start here: use Standard so the session still works
             log.warning("Engine %s could not start: %s", self._engine_name, e)
-            self.stats.notice = f"The {self._engine_name} engine could not start, so Standard is used. ({e})"
+            self.stats.notice = f"{_title(self._engine_name)} could not start, so Standard is used. ({e})"
             self._engine_name = "lite"
             eng = create_engine("lite", quality)
             eng.load_reference(self._ref, self._ref_lm)
@@ -222,6 +242,7 @@ class Pipeline:
         try:
             self._engine = self._make_engine(self.quality)
             self.stats.quality = self.quality
+            self._setup_body()
             src = self._open_source()
             if src is None:
                 self.stats.status = "Error"
@@ -243,6 +264,16 @@ class Pipeline:
             self.stats.status = "Error"
             self.stats.error = str(e)
         finally:
+            self._held = None
+            if self._body is not None:
+                self._body.close()
+                self._body = None
+            if self._swap_in is not None:
+                try:
+                    self._swap_in.close()
+                except Exception:
+                    pass
+                self._swap_in = None
             if self._engine is not None and hasattr(self._engine, "close"):
                 try:
                     self._engine.close()
@@ -309,6 +340,9 @@ class Pipeline:
                     no_face_since = no_face_since or capture_ts
             self.stats.calibrated = self._engine.calibrated
 
+            self._nframe += 1
+            if self._swap_in is not None:
+                self._use_reconnected()
             if getattr(self._engine, "wants_camera", False):
                 try:
                     self._engine.feed_camera(rgb, lm)
@@ -318,7 +352,11 @@ class Pipeline:
                 twin = self._engine.render(lm, params)
             except Exception as e:
                 twin = self._fallback_render(e, lm, params)
-            twin = self._match_light(twin, rgb, lm)
+            if not getattr(self._engine, "real_scene", False):   # face swap already shows your real room
+                twin = self._match_light(twin, rgb, lm)
+            elif self._engine_name != "hold":
+                twin = self._style_body(twin, rgb, lm)
+                self._last_good = twin
             t2 = time.perf_counter()
             out = self._compositor.compose(twin, label=True,   # disclosure tag always on
                                            tag=getattr(self.cfg, "disclosure_text", "Digital twin"))
@@ -376,11 +414,101 @@ class Pipeline:
             if spare > 0:
                 self._stop.wait(spare)
 
+    # ----- Face Swap only: hold + reconnect -----
+    def _swap_only_for(self, name: str) -> bool:
+        return bool(getattr(self.cfg, "swap_only", False)) and name in ("cloud_swap", "local_swap", "full_look")
+
+    def _hold(self, failed: str, notice: str, text: str = "Reconnecting Face Swap..."):
+        """Show the last swapped picture (dimmed) with a message, and reconnect in the background."""
+        self._held = failed
+        self._engine_name = "hold"
+        self.stats.engine = "hold"
+        self.stats.notice = notice
+        if failed == "full_look":
+            text = text.replace("Face Swap", "Full Look")
+            notice = notice.replace("Face Swap", "Full Look")
+            self.stats.notice = notice
+        eng = HoldEngine(self._last_good, text)
+        threading.Thread(target=self._reconnect, args=(failed,), daemon=True, name="face-swap-reconnect").start()
+        return eng
+
+    def _reconnect(self, name: str) -> None:
+        delay = 2.0
+        while not self._stop.is_set() and self._held == name:
+            try:
+                eng = create_engine(name, self.quality)
+                eng.load_reference(self._ref, self._ref_lm)
+                if self._stop.is_set():
+                    eng.close()
+                    return
+                self._swap_in = eng
+                return
+            except Exception as e:
+                log.info("Face Swap reconnect failed: %s", e)
+                self._stop.wait(delay)
+                delay = min(delay * 1.5, 10.0)
+
+    def _use_reconnected(self) -> None:
+        eng, self._swap_in = self._swap_in, None
+        if eng is None:
+            return
+        old = self._engine
+        self._engine = eng
+        self._engine_name = self._held or eng.name
+        self._held = None
+        self.stats.engine = self._engine_name
+        self.stats.notice = "Face Swap is back. Your call continues."
+        if old is not None and hasattr(old, "close"):
+            try:
+                old.close()
+            except Exception:
+                pass
+        self._setup_body()
+
+    def _setup_body(self) -> None:
+        c = self.cfg
+        if self._body is not None or not getattr(self._engine, "real_scene", False) or self._engine_name == "hold":
+            return
+        if not getattr(self._engine, "style_body", True):      # Full Look redraws the whole person itself
+            return
+        if not getattr(c, "skin_match", False):
+            return
+        from . import body
+        ref = (self._ref, self._ref_lm)
+        self._body = body.BodyWorker(lambda: body.BodyStyler(skin_match=True, reference=ref))
+
+    def _style_body(self, twin, rgb, lm):
+        """Skin match on the Face Swap picture (in its own thread; uses the newest result)."""
+        if self._body is None or self._engine_name == "hold":
+            return twin
+        if twin is not self._body_in:
+            self._body_in = twin
+            flm = None
+            if lm is not None:
+                k = twin.shape[1] / rgb.shape[1]
+                flm = lm.copy()
+                flm[:, :2] *= k
+            self._body.submit(twin, flm, rgb, lm, learn=(self._nframe % 15 == 0))
+        out = self._body.result()
+        if self._body.error:
+            self.stats.notice = self._body.error
+        return out if out is not None else twin
+
     def _fallback_render(self, err: Exception, lm, params):
         """An engine failed in the middle of a call: switch to Standard and keep going."""
         log.exception("Engine %s failed", self._engine_name)
         if self._engine_name == "lite":
             raise err
+        if self._swap_only_for(self._engine_name):
+            old = self._engine
+            if hasattr(old, "close"):
+                try:
+                    old.close()
+                except Exception:
+                    pass
+            self._engine = self._hold(self._engine_name, "Face Swap connection lost - reconnecting. "
+                                      "Your real face is never shown.")
+            return self._engine.render(lm, params)
         failed = self._engine_name
         old = self._engine
         self._engine_name = "lite"
@@ -392,7 +520,7 @@ class Pipeline:
         self._engine = self._make_engine(self.quality)
         if lm is not None:
             self._engine.set_neutral(lm)       # instant calibration from your current face
-        self.stats.notice = f"The {failed} engine stopped working, so MirrorCall switched to Standard. Your call continues."
+        self.stats.notice = f"{_title(failed)} stopped working, so MirrorCall switched to Standard. Your call continues."
         return self._engine.render(lm, params)
 
     def _change_quality(self, step: int) -> None:
