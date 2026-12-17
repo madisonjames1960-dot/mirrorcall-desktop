@@ -1,7 +1,8 @@
 """Places the twin on the output canvas and draws the disclosure tag.
 
-A small, discreet tag is drawn on EVERY frame that leaves the app (virtual camera, calls).
-Its wording can be customised (e.g. "Digital presenter"), but it can't be turned off or left blank.
+A small, faint tag is drawn on EVERY frame that leaves the app (virtual camera, calls).
+Its wording (e.g. "Digital presenter") and its corner can be chosen, but it can't be turned off,
+left blank, or made too small or faint to read.
 """
 from __future__ import annotations
 
@@ -12,6 +13,14 @@ import numpy as np
 
 DEFAULT_TAG = "Digital twin"
 MAX_TAG_LEN = 32
+CORNERS = {"top-right": "Top right", "top-left": "Top left",
+           "bottom-right": "Bottom right", "bottom-left": "Bottom left"}
+DEFAULT_CORNER = "top-right"
+TAG_OPACITY = 0.6            # how strongly the tag shows over the picture (faint but still readable)
+
+
+def clean_corner(corner) -> str:
+    return corner if corner in CORNERS else DEFAULT_CORNER
 
 
 def clean_tag(text) -> str:
@@ -42,7 +51,8 @@ class Compositor:
     def reset(self) -> None:
         self._bg = None
 
-    def compose(self, frame: np.ndarray, label: bool = True, tag: str = DEFAULT_TAG) -> np.ndarray:
+    def compose(self, frame: np.ndarray, label: bool = True, tag: str = DEFAULT_TAG,
+                corner: str = DEFAULT_CORNER) -> np.ndarray:
         w, h = self.size
         fh, fw = frame.shape[:2]
         s = min(w / fw, h / fh)
@@ -52,25 +62,32 @@ class Compositor:
         x, y = (w - nw) // 2, (h - nh) // 2
         canvas[y:y + nh, x:x + nw] = resized
         if label:
-            draw_disclosure(canvas, tag)
+            draw_disclosure(canvas, tag, corner)
         return canvas
 
 
-def draw_disclosure(img: np.ndarray, text: str = DEFAULT_TAG) -> None:
-    """Small, semi-transparent tag in the top-right corner (like a TV channel logo)."""
+def draw_disclosure(img: np.ndarray, text: str = DEFAULT_TAG, corner: str = DEFAULT_CORNER) -> None:
+    """Small, faint tag in the chosen corner (like a TV channel logo)."""
     text = clean_tag(text)
+    corner = clean_corner(corner)
     h, w = img.shape[:2]
-    scale = max(0.32, w / 3000)
+    scale = max(0.3, w / 3600)                     # about 0.36 at 1280 wide (small, still readable)
     thick = 1
     (tw, th), base = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, scale, thick)
-    pad = max(5, int(th * 0.6))
-    dot = th // 2 + 1
-    x1, y0 = w - int(w * 0.018), int(h * 0.025)
-    x0 = x1 - (tw + 3 * pad + 2 * dot)
-    y1 = y0 + th + 2 * pad
+    pad = max(4, int(th * 0.5))
+    dot = th // 2
+    bw, bh = tw + 3 * pad + 2 * dot, th + 2 * pad
+    mx, my = int(w * 0.015), int(h * 0.022)        # gap from the edges
+    x0 = w - mx - bw if corner.endswith("right") else mx
+    y0 = h - my - bh if corner.startswith("bottom") else my
+    x1, y1 = x0 + bw, y0 + bh
     roi = img[y0:y1, x0:x1].astype(np.float32)
-    img[y0:y1, x0:x1] = (roi * 0.55 + np.array((18, 18, 22), np.float32) * 0.45).astype(np.uint8)
-    cy = (y0 + y1) // 2
-    cv2.circle(img, (x0 + pad + dot, cy), dot, (150, 220, 140), -1, cv2.LINE_AA)
-    cv2.putText(img, text, (x0 + 2 * pad + 2 * dot, y1 - pad), cv2.FONT_HERSHEY_SIMPLEX, scale,
+    # light dark backing; a little darker over bright areas so the light text stays readable
+    k = 0.3 + 0.4 * float(np.clip((roi.mean() - 110) / 110, 0, 1))
+    tag = roi * (1 - k) + np.array((18, 18, 22), np.float32) * k
+    layer = tag.astype(np.uint8)
+    cy = bh // 2
+    cv2.circle(layer, (pad + dot, cy), max(1, dot), (150, 220, 140), -1, cv2.LINE_AA)
+    cv2.putText(layer, text, (2 * pad + 2 * dot, bh - pad), cv2.FONT_HERSHEY_SIMPLEX, scale,
                 (235, 235, 235), thick, cv2.LINE_AA)
+    img[y0:y1, x0:x1] = (roi * (1 - TAG_OPACITY) + layer.astype(np.float32) * TAG_OPACITY).astype(np.uint8)

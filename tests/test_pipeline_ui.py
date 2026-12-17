@@ -161,3 +161,30 @@ def test_ui_starts_and_pages_work(face, tmp_path):
     w.studio.update_create_enabled()
     assert w.studio.create_btn.isEnabled()
     w.close()
+
+
+def test_tag_corner_setting_moves_the_tag_in_a_running_session(face, tint):
+    from PySide6.QtWidgets import QApplication
+    from mirrorcall.ui.pages import SettingsPage
+    from mirrorcall.ui.state import AppState
+    app = QApplication.instance() or QApplication([])
+    st = AppState()
+    old = st.settings.disclosure_corner
+    page = SettingsPage(st, lambda: None)
+    p = _run(face, 1.5)
+    st.pipeline = p
+    seen = []
+    real = p._compositor.compose
+    p._compositor.compose = lambda *a, **k: (seen.append(k.get("corner")), real(*a, **k))[1]
+    try:
+        page.corner_box.setCurrentIndex(page.corner_box.findData("bottom-left"))
+        app.processEvents()
+        assert st.settings.disclosure_corner == "bottom-left" and p.cfg.disclosure_corner == "bottom-left"
+        time.sleep(1.0)
+        assert seen and seen[-1] == "bottom-left"            # the next pictures carry the tag bottom-left
+    finally:
+        st.pipeline = None
+        p.stop()
+        page.close()
+        st.settings.disclosure_corner = old
+        st.settings.save()

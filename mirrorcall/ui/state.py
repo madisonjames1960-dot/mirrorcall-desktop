@@ -114,7 +114,8 @@ class AppState:
                              virtual_camera=s.virtual_camera, av_sync=s.av_sync,
                              extra_video_delay_ms=s.extra_video_delay_ms,
                              params=self.engine_params(), smoothing=s.smoothing,
-                             skin_match=bool(s.skin_match), disclosure_text=s.disclosure_text)
+                             skin_match=bool(s.skin_match), disclosure_text=s.disclosure_text,
+                             disclosure_corner=s.disclosure_corner)
         self.pipeline = Pipeline(cfg, prof[1], prof[2], engine_name=engine)
         self.audio = AudioRouter(s.mic_device, s.audio_out_device, processing=s.voice_processing,
                                  gate_db=s.noise_gate_db)

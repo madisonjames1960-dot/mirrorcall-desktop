@@ -69,6 +69,7 @@ class PipelineConfig:
     smoothing: float = 0.5
     skin_match: bool = True        # Face Swap: neck, arms and hands take the reference photo's skin colour
     disclosure_text: str = "Digital twin"
+    disclosure_corner: str = "top-right"
 
 
 @dataclass
@@ -281,7 +282,8 @@ class Pipeline:
                 self._last_good = twin
             t2 = time.perf_counter()
             out = self._compositor.compose(twin, label=True,   # disclosure tag always on
-                                           tag=getattr(self.cfg, "disclosure_text", "Digital twin"))
+                                           tag=getattr(self.cfg, "disclosure_text", "Digital twin"),
+                                           corner=getattr(self.cfg, "disclosure_corner", "top-right"))
             self.sync.observe_video(capture_ts)
             self.sync.extra_s = self.cfg.extra_video_delay_ms / 1000.0
             if self.cfg.av_sync:

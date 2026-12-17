@@ -39,6 +39,7 @@ class Settings:
     virtual_camera: bool = True
     call_server: str = "https://mirrorcall.site"  # MirrorCall Calls server (Start call button)
     disclosure_text: str = "Digital twin"     # wording of the small on-video tag (can't be blank)
+    disclosure_corner: str = "top-right"      # where the tag sits: top-right, top-left, bottom-right, bottom-left
 
     # audio processing
     voice_processing: bool = True             # noise gate + gain
@@ -83,6 +84,8 @@ class Settings:
             self.output_width, self.output_height = 1280, 720
         if self.look_mode not in ("swap", "full"):
             self.look_mode = "swap"
+        from .compositor import clean_corner
+        self.disclosure_corner = clean_corner(self.disclosure_corner)
         return self
 
     def save(self, path: Optional[Path] = None) -> None:

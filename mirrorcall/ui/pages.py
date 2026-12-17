@@ -620,7 +620,7 @@ class SettingsPage(QWidget):
             "<b>Lip sync:</b> keep 'Keep lips in sync with audio' on. If the mouth still looks early or late, "
             "change the fine-tune value below.<br><br>"
             "<b>Honesty:</b> a small tag in the corner of the video tells people they are seeing a digital twin. "
-            "You can change its wording below (for example 'Digital presenter' or 'Acme Virtual Host').")
+            "You can change its wording and corner below (for example 'Digital presenter' or 'Acme Virtual Host').")
         l5.addWidget(help_text)
         row2 = QHBoxLayout()
         row2.addWidget(label("Lip sync fine-tune (ms, + = delay video):"))
@@ -639,6 +639,14 @@ class SettingsPage(QWidget):
         self.tag_edit.setPlaceholderText("Digital twin")
         self.tag_edit.editingFinished.connect(self.tag_changed)
         row3.addWidget(self.tag_edit, 1)
+        row3.addWidget(label("Corner:"))
+        from ..compositor import CORNERS, clean_corner
+        self.corner_box = QComboBox()
+        for cid, cname in CORNERS.items():
+            self.corner_box.addItem(cname, cid)
+        self.corner_box.setCurrentIndex(self.corner_box.findData(clean_corner(st.settings.disclosure_corner)))
+        self.corner_box.currentIndexChanged.connect(self.corner_changed)
+        row3.addWidget(self.corner_box)
         l5.addLayout(row3)
         lay.addWidget(g5)
 
@@ -686,6 +694,14 @@ class SettingsPage(QWidget):
         self.st.settings.save()
         if self.st.pipeline:
             self.st.pipeline.cfg.disclosure_text = text
+
+    def corner_changed(self, i: int):
+        from ..compositor import clean_corner
+        corner = clean_corner(self.corner_box.itemData(i))
+        self.st.settings.disclosure_corner = corner
+        self.st.settings.save()
+        if self.st.pipeline:
+            self.st.pipeline.cfg.disclosure_corner = corner      # moves at once in a running call
 
     @staticmethod
     def open_path(p: Path):

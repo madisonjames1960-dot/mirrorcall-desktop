@@ -182,6 +182,44 @@ def test_disclosure_tag_custom_and_never_blank(face):
     assert xs.min() > 1280 * 0.6 and ys.max() < 720 * 0.15  # small, top-right corner only
 
 
+def test_disclosure_tag_any_corner_small_faint_and_readable(face):
+    from mirrorcall.compositor import CORNERS, clean_corner
+    img = face[0]
+    c = Compositor((1280, 720))
+    plain = c.compose(img, label=False)
+    for corner in CORNERS:
+        a = c.compose(img, label=True, tag="Digital twin", corner=corner)
+        ys, xs = np.nonzero(np.abs(a.astype(int) - plain.astype(int)).sum(axis=2))
+        right, bottom = corner.endswith("right"), corner.startswith("bottom")
+        assert (xs.min() > 1280 * 0.8) if right else (xs.max() < 1280 * 0.2), corner
+        assert (ys.min() > 720 * 0.9) if bottom else (ys.max() < 720 * 0.1), corner
+        assert xs.max() - xs.min() < 110 and ys.max() - ys.min() < 24       # small
+    assert clean_corner("middle") == "top-right" and clean_corner(None) == "top-right"
+    # faint: the picture shows through the tag's backing
+    a = c.compose(img, label=True, corner="top-right")
+    ys, xs = np.nonzero(np.abs(a.astype(int) - plain.astype(int)).sum(axis=2))
+    box = (slice(ys.min(), ys.max() + 1), slice(xs.min(), xs.max() + 1))
+    ratio = (a[box].astype(float) + 1) / (plain[box].astype(float) + 1)
+    assert np.median(ratio) > 0.75, np.median(ratio)       # most of the picture's light comes through
+    # readable on a white wall and a dark room: the text stands out from its backing
+    for shade in (240, 20):
+        wall = np.full((720, 1280, 3), shade, np.uint8)
+        out = Compositor((1280, 720)).compose(wall, tag="Acme Virtual Host")
+        tag = out[10:40, 1080:1270].astype(int).mean(axis=2)
+        backing = np.median(tag[tag < 200]) if shade > 128 else np.median(tag)
+        assert tag.max() - backing > 60, (shade, tag.max(), backing)
+
+
+def test_old_settings_get_a_valid_tag_corner(tmp_path):
+    import json
+    from mirrorcall.config import Settings
+    p = tmp_path / "settings.json"
+    p.write_text(json.dumps({"disclosure_corner": "centre"}))
+    assert Settings.load(p).disclosure_corner == "top-right"
+    p.write_text(json.dumps({"disclosure_corner": "bottom-left"}))
+    assert Settings.load(p).disclosure_corner == "bottom-left"
+
+
 def test_old_settings_from_earlier_versions_are_cleaned(tmp_path):
     """Settings saved by versions with the Standard/Pro/Cloud Face twins load cleanly: their
     old options are dropped, their old engine tests are forgotten, the Face Swap ones stay."""

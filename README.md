@@ -8,8 +8,8 @@ result to Zoom, Teams or Meet as a normal camera (OBS Virtual Camera). There are
 - **Full Look** - the person in your photo takes over your whole look (face, hair, head and body), doing
   your movements. It runs on a live AI video platform you connect: **fal.ai** or **Decart**.
 
-A small tag in the corner of the video ("Digital twin" by default) tells people they are seeing a digital
-twin. You can change its words in Settings.
+A small, faint tag in the corner of the video ("Digital twin" by default) tells people they are seeing a
+digital twin. In Settings you can change its words and pick which corner it sits in.
 
 ---
 
