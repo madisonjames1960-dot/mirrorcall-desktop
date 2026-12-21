@@ -42,7 +42,7 @@ log = logging.getLogger(__name__)
 PREFIX = "MCK1"
 # Public half of the seller's signing key. Only the matching secret half (kept on the seller's
 # call server, never in this code) can make keys this copy of MirrorCall accepts.
-PUBLIC_KEY_B64 = "REPLACED_AT_RELEASE"
+PUBLIC_KEY_B64 = "7F3rzT7fBm4DCXOnVuASyTX2ZBtQvK5G5vEWrHSRa5c="
 LICENCE_SERVER = "https://mirrorcall.site"        # the seller's server: block list + today's date
 WHATSAPP_NUMBER = "2348144688722"                 # where customers send their computer code
 STATE_FILE = "licence.json"
