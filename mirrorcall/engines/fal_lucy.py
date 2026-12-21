@@ -125,6 +125,7 @@ class FalLucyBackend:
         self._grace = None
         self._has_answer = False
         self._pending_candidates: list = []
+        self.ice_urls: list = []           # the STUN/TURN servers this session used (for tests and logs)
 
     # ----- thread + loop -----
     def start(self, timeout: float) -> None:
@@ -231,6 +232,7 @@ class FalLucyBackend:
             urls = s.get("urls") or s.get("url")
             if urls:
                 ice.append(RTCIceServer(urls=urls, username=s.get("username"), credential=s.get("credential")))
+                self.ice_urls.append(urls)
         self.pc = RTCPeerConnection(RTCConfiguration(iceServers=ice))
         self.track = _CameraTrack()
         self.pc.addTrack(self.track)

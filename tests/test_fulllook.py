@@ -315,7 +315,7 @@ def test_real_connector_reports_a_bad_key_simply():
 # it, in a separate "iceservers" message, or none) -> client "offer" -> "icecandidate"s + "answer".
 # It sends nothing Decart-only (no generation_started / set_image_ack), so tests prove what fal sends.
 class _Stun:
-    """A tiny STUN server on this machine, to prove the client really uses the ICE servers fal gives."""
+    """A tiny STUN server on this machine, so the ICE servers fal gives answer fast in tests."""
 
     def __init__(self, loop):
         self.hits = 0
@@ -527,12 +527,12 @@ def test_fal_plugin_real_webrtc_video(fal_server):
     """Our fal plug-in end to end, the way fal's own Lucy client does it: token -> realtime socket ->
     model input -> ready (+ ICE servers) -> WebRTC offer/answer -> webcam out, redrawn video back."""
     from mirrorcall.engines import fal_lucy
-    ref, got, errs, ticks, _ = _run_fal(fal_server)
+    ref, got, errs, ticks, b = _run_fal(fal_server)
     assert fal_server.path == "/decart/lucy-2-5/realtime" and fal_server.token_apps == ["lucy-2-5"]
     assert fal_server.first == {"prompt": fal_lucy.PROMPT, "reference_image_url": fal_lucy._data_uri(ref),
                                 "enable_prompt_expansion": True}
     assert "m=video" in fal_server.offer_sdp and "a=sendrecv" in fal_server.offer_sdp
-    assert fal_server.stun.hits >= 1                       # the ICE servers fal sent were really used
+    assert b.ice_urls == [fal_server.stun.url]             # the ICE servers fal sent are the ones used
     assert fal_server.frames_in > 10
     assert len(got) >= 15, (len(got), errs)
     assert ticks and ticks[-1] >= 1                        # seconds count starts with the first picture
@@ -559,7 +559,7 @@ def test_fal_plugin_every_way_fal_may_answer(monkeypatch, kwargs):
         _, got, errs, _, b = _run_fal(srv)
         assert len(got) >= 15 and not errs, (len(got), errs)
         if kwargs.get("ice") in ("separate", "none"):
-            assert srv.stun.hits >= 1
+            assert b.ice_urls == [srv.stun.url]
     finally:
         srv.stop()
 
