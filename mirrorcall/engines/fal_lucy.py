@@ -1,17 +1,25 @@
 """Full Look through fal.ai: Decart's Lucy realtime model, rented on fal with a fal API key.
 
-How fal connects (from fal's model page for decart/lucy*/realtime):
-1. A short-lived token is made from your fal key, then a fal realtime WebSocket opens (msgpack messages).
-2. We send the prompt + the reference photo (a data URI).
-3. fal sends "iceservers"; we open a WebRTC connection with our webcam video and send an "offer".
-4. fal sends the "answer" (and "icecandidate"s); video flows straight between this laptop and Decart.
-5. "generation_started" = the redrawn video is coming back.
+The steps follow fal's own Lucy client (the "fal/lucy-webrtc" extension in @fal-ai/client 1.11,
+src/realtime/lucy.js) and fal's model pages for decart/lucy-2-5/realtime and decart/lucy-2-6/realtime:
+
+1. A short-lived token is made from your fal key (POST rest.fal.ai/tokens/), then fal's realtime
+   WebSocket opens at wss://fal.run/<app>/realtime (msgpack messages). fal_client does both.
+2. The first message is the model input: prompt + reference_image_url (a data URI, JPEG, >= 512x512)
+   + enable_prompt_expansion.
+3. fal answers "ready", which may carry the STUN/TURN servers (iceServers / ice_servers / iceservers).
+   If it does not, the servers come in a separate "iceservers" message; if none come within 1 second,
+   Google's public STUN server is used, exactly as fal's client does.
+4. We open WebRTC with our webcam video and send {"type": "offer", "sdp": ...}.
+5. fal sends {"type": "answer", "sdp": ...} (a repeat is ignored) and {"type": "icecandidate",
+   "candidate": {...}} messages, which are kept until the answer is in.
+6. The redrawn video comes back on the WebRTC track. {"type": "error"} (or fal's own x-fal-error)
+   ends the session. Video flows straight between this laptop and Decart; fal only relays the setup.
 """
 from __future__ import annotations
 
 import asyncio
 import base64
-import fractions
 import logging
 import threading
 import time
@@ -23,29 +31,57 @@ from .base import EngineUnavailable
 
 log = logging.getLogger(__name__)
 
-APP = "decart/lucy-2-6"            # fal app; realtime path is "/realtime"
+APP = "decart/lucy-2-5"            # fal app; realtime path is "/realtime" (fal's client default)
 PROMPT = "Substitute the character in the video with the person in the reference image."
-FPS = 25
+FPS = 30                           # Lucy realtime runs at 1280x720, 30 pictures a second
+ICE_GRACE_S = 1.0                  # fal's client waits this long after "ready" for a separate ICE message
+FALLBACK_ICE = [{"urls": "stun:stun.l.google.com:19302"}]
 
 
 def _data_uri(jpeg: bytes) -> str:
     return "data:image/jpeg;base64," + base64.b64encode(jpeg).decode("ascii")
 
 
+def _ice_from(msg: dict):
+    return msg.get("iceServers") or msg.get("ice_servers") or msg.get("iceservers")
+
+
+def _details(e) -> tuple:
+    """(HTTP status or None, all the text we know) for errors from fal_client, websockets or fal itself."""
+    status = getattr(e, "status_code", None)
+    parts = [str(e)]
+    resp = getattr(e, "response", None)
+    if resp is not None:
+        status = status or getattr(resp, "status_code", None) or getattr(resp, "status", None)
+        body = getattr(resp, "body", None)
+        if isinstance(body, (bytes, bytearray)):
+            parts.append(bytes(body[:500]).decode("utf-8", "replace"))
+    for attr in ("error", "reason", "error_type"):
+        v = getattr(e, attr, None)
+        if isinstance(v, str):
+            parts.append(v)
+    return status, " ".join(parts)
+
+
 def _friendly(e) -> str:
-    t = str(e)
+    status, t = _details(e)
     low = t.lower()
-    if "401" in low or "403" in low or "unauthor" in low or ("invalid" in low and "key" in low):
-        return "fal.ai did not accept this API key. Check it at fal.ai/dashboard/keys."
-    if "locked" in low or "credit" in low or "balance" in low or "402" in low or "payment" in low:
+    if (status == 402 or "locked" in low or "credit" in low or "balance" in low or "payment" in low
+            or "top up" in low or "billing" in low or "insufficient" in low):
         return "Your fal.ai account has no credits. Add credits at fal.ai/dashboard/billing."
+    if status in (401, 403) or "401" in low or "403" in low or "unauthor" in low or "forbidden" in low \
+            or ("invalid" in low and "key" in low) or "no user found" in low:
+        return "fal.ai did not accept this API key. Check it at fal.ai/dashboard/keys."
+    if status == 404 or "404" in low or "not found" in low or "does not exist" in low:
+        return ("fal.ai no longer offers this Lucy model. Pick another model for fal.ai on the "
+                "Upgrades page.")
     if "timeout" in low or "timed out" in low:
         return "fal.ai did not answer in time. Check your internet and try again."
     return f"Full Look (fal.ai) could not connect: {t[:200]}"
 
 
 class _CameraTrack:
-    """aiortc video track that sends the newest webcam picture."""
+    """aiortc video track that sends the newest webcam picture, paced at 30 pictures a second."""
 
     def __new__(cls, *a, **k):
         from aiortc import VideoStreamTrack
@@ -54,17 +90,13 @@ class _CameraTrack:
             def __init__(self):
                 super().__init__()
                 self.latest: Optional[np.ndarray] = None
-                self._t0 = None
 
             async def recv(self):
                 import av
-                await asyncio.sleep(1 / FPS)
-                if self._t0 is None:
-                    self._t0 = time.time()
+                pts, time_base = await self.next_timestamp()      # aiortc's own 30 fps pacing
                 img = self.latest if self.latest is not None else np.zeros((720, 1280, 3), np.uint8)
                 frame = av.VideoFrame.from_ndarray(img, format="rgb24")
-                frame.pts = int((time.time() - self._t0) * 90000)
-                frame.time_base = fractions.Fraction(1, 90000)
+                frame.pts, frame.time_base = pts, time_base
                 return frame
         return CameraTrack()
 
@@ -87,7 +119,12 @@ class FalLucyBackend:
         self.conn = None
         self._cm = None
         self._started_at: Optional[float] = None
+        self._ticker = None
         self._stop = False
+        self._peer_opening = False
+        self._grace = None
+        self._has_answer = False
+        self._pending_candidates: list = []
 
     # ----- thread + loop -----
     def start(self, timeout: float) -> None:
@@ -127,47 +164,74 @@ class FalLucyBackend:
         self.conn = await self._cm.__aenter__()
         await self.conn.send({"prompt": PROMPT, "reference_image_url": _data_uri(self.ref),
                               "enable_prompt_expansion": True})
-        ticker = None
         while not self._stop:
             msg = await self.conn.recv()
             if msg is None:
-                raise RuntimeError("fal.ai closed the connection")
-            kind = str(msg.get("type", "")).lower()
-            if kind in ("iceservers", "ice_servers"):
-                servers = msg.get("iceservers") or msg.get("iceServers") or msg.get("ice_servers") or []
-                await self._open_peer(servers)
-            elif kind == "answer":
-                from aiortc import RTCSessionDescription
-                await self.pc.setRemoteDescription(RTCSessionDescription(sdp=msg["sdp"], type="answer"))
                 if not self._ready.is_set():
-                    self._ready.set()
-            elif kind == "icecandidate":
-                await self._add_candidate(msg.get("candidate") or {})
-            elif kind == "generation_started":
-                self._started_at = time.time()
-                self.on_state("generating")
-                if ticker is None:
-                    ticker = asyncio.ensure_future(self._tick())
-            elif kind in ("prompt_ack", "set_image_ack"):
-                if msg.get("success") is False:
-                    err = msg.get("error") or "the reference photo was not accepted"
-                    if not self._ready.is_set():
-                        raise RuntimeError(err)
-                    self.on_error(f"fal.ai: {err}")
-            elif kind == "error":
-                err = msg.get("error") or msg.get("message") or str(msg)
+                    raise RuntimeError("fal.ai closed the connection before the video was set up")
+                raise RuntimeError("fal.ai closed the connection")
+            await self._handle(msg)
+
+    async def _handle(self, msg: dict) -> None:
+        kind = str(msg.get("type") or "").lower()
+        if kind == "ready":
+            servers = _ice_from(msg)
+            if servers:
+                await self._open_peer(servers)
+            elif not self._peer_opening and self._grace is None:
+                self._grace = self.loop.call_later(ICE_GRACE_S, lambda: asyncio.ensure_future(self._grace_open()))
+        elif kind in ("iceservers", "ice_servers"):
+            if self._peer_opening:
+                log.warning("fal.ai sent ICE servers after the video connection was made; ignored")
+            else:
+                await self._open_peer(_ice_from(msg) or [])
+        elif kind == "answer":
+            await self._on_answer(msg.get("sdp"))
+        elif kind == "icecandidate":
+            c = msg.get("candidate")
+            if c:
+                if self.pc is None or not self._has_answer:
+                    self._pending_candidates.append(c)
+                else:
+                    await self._add_candidate(c)
+        elif kind == "error":
+            err = msg.get("error") or msg.get("message") or "fal.ai reported an error"
+            raise RuntimeError(err if isinstance(err, str) else str(err))
+        elif kind == "generation_started":                # Decart's own word, if fal passes it on
+            self._start_ticks()
+        elif kind in ("prompt_ack", "set_image_ack") and msg.get("success") is False:
+            err = msg.get("error") or "the reference photo was not accepted"
+            if not self._ready.is_set():
                 raise RuntimeError(err)
-            elif kind == "ice-restart":
-                raise RuntimeError("connection needs a restart")      # MirrorCall reconnects by itself
+            self.on_error(f"fal.ai: {err}")
+
+    async def _grace_open(self) -> None:
+        self._grace = None
+        if self._peer_opening or self._stop:
+            return
+        try:
+            await self._open_peer(None)
+        except Exception as e:
+            if not self._ready.is_set():
+                self.connect_error = _friendly(e)
+                self._ready.set()
+            else:
+                self.on_error(_friendly(e))
 
     async def _open_peer(self, servers) -> None:
+        if self._peer_opening:
+            return
+        self._peer_opening = True
+        if self._grace is not None:
+            self._grace.cancel()
+            self._grace = None
         from aiortc import RTCConfiguration, RTCIceServer, RTCPeerConnection
         ice = []
-        for s in servers:
+        for s in (servers or FALLBACK_ICE):
             urls = s.get("urls") or s.get("url")
             if urls:
                 ice.append(RTCIceServer(urls=urls, username=s.get("username"), credential=s.get("credential")))
-        self.pc = RTCPeerConnection(RTCConfiguration(iceServers=ice) if ice else None)
+        self.pc = RTCPeerConnection(RTCConfiguration(iceServers=ice))
         self.track = _CameraTrack()
         self.pc.addTrack(self.track)
 
@@ -180,33 +244,56 @@ class FalLucyBackend:
         async def on_state():
             st = self.pc.connectionState
             self.on_state(st)
-            if st in ("failed", "closed") and not self._stop:
-                self.on_error(f"Full Look video connection {st}.")
+            if st == "failed" and not self._stop:
+                self.on_error("Full Look video connection failed (no network path to fal.ai's video server).")
 
         offer = await self.pc.createOffer()
-        await self.pc.setLocalDescription(offer)                 # aiortc gathers all candidates here
+        await self.pc.setLocalDescription(offer)                 # aiortc puts every candidate in the offer
         await self.conn.send({"type": "offer", "sdp": self.pc.localDescription.sdp})
+
+    async def _on_answer(self, sdp) -> None:
+        if self.pc is None or not sdp or self._has_answer:     # a repeated answer is ignored (fal's client)
+            return
+        from aiortc import RTCSessionDescription
+        self._has_answer = True
+        await self.pc.setRemoteDescription(RTCSessionDescription(sdp=sdp, type="answer"))
+        pending, self._pending_candidates = self._pending_candidates, []
+        for c in pending:
+            await self._add_candidate(c)
+        if not self._ready.is_set():
+            self._ready.set()
 
     async def _add_candidate(self, c: dict) -> None:
         from aiortc.sdp import candidate_from_sdp
-        text = c.get("candidate") or ""
+        text = (c.get("candidate") or "").strip()
         if not text or self.pc is None:
             return
         if text.startswith("candidate:"):
             text = text[len("candidate:"):]
-        cand = candidate_from_sdp(text)
-        cand.sdpMid = c.get("sdpMid")
-        cand.sdpMLineIndex = c.get("sdpMLineIndex")
-        await self.pc.addIceCandidate(cand)
+        try:
+            cand = candidate_from_sdp(text)
+            cand.sdpMid = c.get("sdpMid")
+            cand.sdpMLineIndex = c.get("sdpMLineIndex")
+            await self.pc.addIceCandidate(cand)
+        except Exception as e:                                   # one odd candidate must not end the call
+            log.info("Skipped an ICE candidate from fal.ai: %s", e)
 
     async def _read(self, track) -> None:
         try:
             while not self._stop:
                 frame = await track.recv()
+                self._start_ticks()
                 self.on_frame(frame.to_ndarray(format="rgb24"))
         except Exception as e:
             if not self._stop:
                 self.on_error(f"Full Look video stopped: {e}")
+
+    def _start_ticks(self) -> None:
+        """MirrorCall's own seconds count, from the first redrawn picture (fal bills the session itself)."""
+        if self._started_at is None:
+            self._started_at = time.time()
+            self.on_state("generating")
+            self._ticker = asyncio.ensure_future(self._tick())
 
     async def _tick(self) -> None:
         while not self._stop and self._started_at is not None:
@@ -214,6 +301,10 @@ class FalLucyBackend:
             self.on_tick(int(time.time() - self._started_at))
 
     async def _cleanup(self) -> None:
+        if self._grace is not None:
+            self._grace.cancel()
+        if self._ticker is not None:
+            self._ticker.cancel()
         if self.pc is not None:
             try:
                 await self.pc.close()
@@ -235,7 +326,7 @@ class FalLucyBackend:
         loop = self.loop
         if loop is not None and not loop.is_closed() and self.conn is not None:
             try:
-                fut = asyncio.run_coroutine_threadsafe(self.conn._ws.close(), loop)
+                fut = asyncio.run_coroutine_threadsafe(self.conn.close(), loop)
                 fut.result(timeout=3)
             except Exception:
                 pass

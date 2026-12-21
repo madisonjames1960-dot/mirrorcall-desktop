@@ -310,22 +310,63 @@ def test_real_connector_reports_a_bad_key_simply():
 
 
 # ---------- fal.ai plug-in: real WebRTC video against a local stand-in for fal + Decart ----------
-class FakeFal:
-    """Speaks fal's realtime steps (token, msgpack WebSocket, iceservers/offer/answer) and runs a real
-    WebRTC peer (aiortc) that sends back each webcam picture redrawn (tinted + the reference photo)."""
+# The stand-in speaks the same steps as fal's own Lucy client (@fal-ai/client 1.11, src/realtime/lucy.js):
+# token -> msgpack WebSocket at /<app>/realtime -> first message = model input -> "ready" (ICE servers in
+# it, in a separate "iceservers" message, or none) -> client "offer" -> "icecandidate"s + "answer".
+# It sends nothing Decart-only (no generation_started / set_image_ack), so tests prove what fal sends.
+class _Stun:
+    """A tiny STUN server on this machine, to prove the client really uses the ICE servers fal gives."""
 
-    def __init__(self, reject_key=False, no_credits=False):
+    def __init__(self, loop):
+        self.hits = 0
+        stun_self = self
+
+        class P(asyncio.DatagramProtocol):
+            def connection_made(self, t):
+                self.t = t
+
+            def datagram_received(self, data, addr):
+                from aioice import stun
+                req = stun.parse_message(data)
+                stun_self.hits += 1
+                resp = stun.Message(message_method=req.message_method, message_class=stun.Class.RESPONSE,
+                                    transaction_id=req.transaction_id)
+                resp.attributes["XOR-MAPPED-ADDRESS"] = addr
+                self.t.sendto(bytes(resp), addr)
+        tr, _ = asyncio.run_coroutine_threadsafe(
+            loop.create_datagram_endpoint(P, local_addr=("127.0.0.1", 0)), loop).result(5)
+        self.url = f"stun:127.0.0.1:{tr.get_extra_info('sockname')[1]}"
+
+
+class FakeFal:
+    """fal + Decart stand-in with a real WebRTC peer (aiortc) that sends back each webcam picture redrawn
+    (tinted + the reference photo in the corner).
+
+    ice: "ready" (servers inside "ready", camelCase iceServers), "separate" (a later "iceservers" message,
+    lower-case key), "none" (no servers: the client must fall back after its 1 s grace).
+    early_candidates: send our ICE candidates before the answer (the client must keep them).
+    double_answer: send the answer twice (the client must ignore the repeat).
+    json_frames: send JSON text frames instead of msgpack (fal's client reads both).
+    fail: None | "bad_key" | "locked" | "x_fal_error" | "model_error".
+    """
+    APPS = ("lucy-2-5", "lucy-2-6")
+    KEY = "fal_test_key_1234567890"
+
+    def __init__(self, ice="ready", early_candidates=False, double_answer=False, json_frames=False, fail=None):
         from aiohttp import web
         s = socket.socket(); s.bind(("127.0.0.1", 0)); self.port = s.getsockname()[1]; s.close()
-        self.reject, self.no_credits = reject_key, no_credits
+        self.ice, self.early, self.double, self.json_frames, self.fail = (ice, early_candidates, double_answer,
+                                                                          json_frames, fail)
         self.first = None
-        self.got_offer = False
+        self.offer_sdp = None
+        self.token_apps = None
+        self.path = None
         self.frames_in = 0
         self.loop = asyncio.new_event_loop()
         self.pcs = []
         app = web.Application()
         app.router.add_post("/tokens/", self.token)
-        app.router.add_get("/decart/lucy-2-6/realtime", self.ws)
+        app.router.add_get("/decart/{alias}/realtime", self.ws)
         self.runner = web.AppRunner(app)
 
         def run():
@@ -335,20 +376,36 @@ class FakeFal:
             self.loop.run_forever()
         threading.Thread(target=run, daemon=True).start()
         time.sleep(0.5)
+        self.stun = _Stun(self.loop)
 
     async def token(self, request):
         from aiohttp import web
-        if self.reject or request.headers.get("Authorization") != "Key fal_test_key_1234567890":
-            return web.json_response({"detail": "Unauthorized"}, status=401)
+        if self.fail == "bad_key" or request.headers.get("Authorization") != f"Key {self.KEY}":
+            return web.json_response({"detail": "No user found for Key ID and Secret"}, status=401)
+        if self.fail == "locked":
+            return web.json_response({"detail": "User is locked. Reason: Exhausted balance. Top up your "
+                                                "balance at fal.ai/dashboard/billing."}, status=403)
         body = await request.json()
-        assert body["allowed_apps"] == ["lucy-2-6"]
-        return web.json_response({"token": "jwt123"})
+        self.token_apps = body["allowed_apps"]
+        assert isinstance(body["token_expiration"], int)
+        return web.json_response("jwt123")                     # fal answers with the bare token string
+
+    async def _send(self, ws, m):
+        import msgpack
+        if self.json_frames:
+            await ws.send_str(json.dumps(m))
+        else:
+            await ws.send_bytes(msgpack.packb(m, use_bin_type=True))
 
     async def ws(self, request):
         import msgpack
         from aiohttp import web
         from aiortc import MediaStreamTrack, RTCPeerConnection, RTCSessionDescription
-        assert request.query.get("fal_jwt_token") == "jwt123"
+        alias = request.match_info["alias"]
+        self.path = request.path
+        if alias not in self.APPS:
+            return web.json_response({"detail": "Application not found"}, status=404)
+        assert request.query.get("fal_jwt_token") == "jwt123" and self.token_apps == [alias]
         ws = web.WebSocketResponse()
         await ws.prepare(request)
         fake = self
@@ -366,26 +423,37 @@ class FakeFal:
                 fake.frames_in += 1
                 img = f.to_ndarray(format="rgb24")
                 out = (img.astype(np.float32) * 0.6 + np.array([90, 20, 120]) * 0.4).astype(np.uint8)
-                r = cv2.resize(self.ref, (160, 160))
-                out[20:180, 20:180] = r
+                out[20:180, 20:180] = cv2.resize(self.ref, (160, 160))
                 nf = av.VideoFrame.from_ndarray(out, format="rgb24")
                 nf.pts, nf.time_base = f.pts, f.time_base
                 return nf
         pc = None
+        servers = [{"urls": self.stun.url}]
         async for msg in ws:
-            m = msgpack.unpackb(msg.data, raw=False)
+            m = msgpack.unpackb(msg.data, raw=False)             # the client always sends msgpack
             if self.first is None:
                 self.first = m
-                if self.no_credits:
-                    await ws.send_bytes(msgpack.packb({"type": "error", "error": "Account locked: insufficient balance"}))
+                assert set(m) == {"prompt", "reference_image_url", "enable_prompt_expansion"}, m
+                if self.fail == "x_fal_error":
+                    await ws.send_str(json.dumps({"type": "x-fal-error", "error": "INSUFFICIENT_BALANCE",
+                                                  "reason": "Exhausted balance"}))
+                    continue
+                if self.fail == "model_error":
+                    await self._send(ws, {"type": "error", "error": "reference image is smaller than 512x512"})
                     continue
                 ref_b64 = m["reference_image_url"].split(",", 1)[1]
                 ref = cv2.cvtColor(cv2.imdecode(np.frombuffer(base64.b64decode(ref_b64), np.uint8), 1),
                                    cv2.COLOR_BGR2RGB)
-                await ws.send_bytes(msgpack.packb({"type": "set_image_ack", "success": True}))
-                await ws.send_bytes(msgpack.packb({"type": "iceservers", "iceservers": []}))
+                if self.ice == "ready":
+                    await self._send(ws, {"type": "ready", "iceServers": servers})
+                elif self.ice == "separate":
+                    await self._send(ws, {"type": "ready"})
+                    await asyncio.sleep(0.2)
+                    await self._send(ws, {"type": "iceservers", "iceservers": servers})
+                else:
+                    await self._send(ws, {"type": "ready"})
             elif m.get("type") == "offer":
-                self.got_offer = True
+                self.offer_sdp = m["sdp"]
                 pc = RTCPeerConnection()
                 self.pcs.append(pc)
 
@@ -393,10 +461,17 @@ class FakeFal:
                 def on_track(track):
                     pc.addTrack(Redraw(track, ref))
                 await pc.setRemoteDescription(RTCSessionDescription(sdp=m["sdp"], type="offer"))
-                ans = await pc.createAnswer()
-                await pc.setLocalDescription(ans)
-                await ws.send_bytes(msgpack.packb({"type": "answer", "sdp": pc.localDescription.sdp}))
-                await ws.send_bytes(msgpack.packb({"type": "generation_started"}))
+                await pc.setLocalDescription(await pc.createAnswer())
+                sdp = pc.localDescription.sdp
+                if self.early:                                   # candidates first, answer later
+                    for line in sdp.splitlines():
+                        if line.startswith("a=candidate:"):
+                            await self._send(ws, {"type": "icecandidate", "candidate": {
+                                "candidate": line[2:], "sdpMid": "0", "sdpMLineIndex": 0}})
+                    await asyncio.sleep(0.3)
+                await self._send(ws, {"type": "answer", "sdp": sdp})
+                if self.double:
+                    await self._send(ws, {"type": "answer", "sdp": sdp})
         if pc is not None:
             await pc.close()
         return ws
@@ -413,41 +488,54 @@ class FakeFal:
         self.loop.call_soon_threadsafe(self.loop.stop)
 
 
-@pytest.fixture
-def fal_server(monkeypatch):
+def _point_fal_client_at(monkeypatch, srv):
     import fal_client.client as fc
-    srv = FakeFal()
     monkeypatch.setattr(fc, "REST_URL", f"http://127.0.0.1:{srv.port}")
     monkeypatch.setattr(fc, "REALTIME_URL_FORMAT", f"ws://127.0.0.1:{srv.port}/")
     monkeypatch.setenv("NO_PROXY", "127.0.0.1,localhost")
     monkeypatch.setenv("no_proxy", "127.0.0.1,localhost")
     for v in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"):
         monkeypatch.delenv(v, raising=False)
+
+
+@pytest.fixture
+def fal_server(monkeypatch):
+    srv = FakeFal()
+    _point_fal_client_at(monkeypatch, srv)
     yield srv
     srv.stop()
 
 
-def test_fal_plugin_real_webrtc_video(fal_server):
-    """Our fal plug-in end to end: token -> realtime socket -> reference photo -> WebRTC offer/answer ->
-    webcam video goes out, redrawn video comes back (real WebRTC, on this machine)."""
+def _run_fal(srv, model=None, frames=15):
     from mirrorcall.engines.fal_lucy import FalLucyBackend
     img, lm = _face()
     ref = full_look.reference_jpeg(img, lm)
-    got = []
-    errs = []
-    b = FalLucyBackend("fal_test_key_1234567890", ref, got.append, lambda s: None, lambda s: None, errs.append)
+    got, errs, ticks = [], [], []
+    b = FalLucyBackend(FakeFal.KEY, ref, got.append, ticks.append, lambda s: None, errs.append, model=model)
     b.start(timeout=20)
     cam = full_look.fit_16x9(img)
     t0 = time.time()
-    while len(got) < 15 and time.time() - t0 < 20:
+    while len(got) < frames and time.time() - t0 < 20:
         b.send(cam)
         time.sleep(0.04)
+    time.sleep(1.2)
     b.close()
+    return ref, got, errs, ticks, b
+
+
+def test_fal_plugin_real_webrtc_video(fal_server):
+    """Our fal plug-in end to end, the way fal's own Lucy client does it: token -> realtime socket ->
+    model input -> ready (+ ICE servers) -> WebRTC offer/answer -> webcam out, redrawn video back."""
     from mirrorcall.engines import fal_lucy
-    assert fal_server.first["prompt"] == fal_lucy.PROMPT
-    assert fal_server.first["reference_image_url"].startswith("data:image/jpeg;base64,")
-    assert fal_server.got_offer and fal_server.frames_in > 10
+    ref, got, errs, ticks, _ = _run_fal(fal_server)
+    assert fal_server.path == "/decart/lucy-2-5/realtime" and fal_server.token_apps == ["lucy-2-5"]
+    assert fal_server.first == {"prompt": fal_lucy.PROMPT, "reference_image_url": fal_lucy._data_uri(ref),
+                                "enable_prompt_expansion": True}
+    assert "m=video" in fal_server.offer_sdp and "a=sendrecv" in fal_server.offer_sdp
+    assert fal_server.stun.hits >= 1                       # the ICE servers fal sent were really used
+    assert fal_server.frames_in > 10
     assert len(got) >= 15, (len(got), errs)
+    assert ticks and ticks[-1] >= 1                        # seconds count starts with the first picture
     out = got[-1]
     assert out.shape[1] == 1280 and out.shape[0] == 720
     # it really is the redrawn picture: tinted, with the reference photo in the corner
@@ -455,11 +543,38 @@ def test_fal_plugin_real_webrtc_video(fal_server):
     assert np.abs(out[20:180, 20:180].astype(int) - corner.astype(int)).mean() < 25
 
 
+@pytest.mark.parametrize("kwargs", [
+    {"ice": "separate"},                                   # ICE servers in their own message
+    {"ice": "none"},                                       # no ICE servers: fall back after 1 s
+    {"early_candidates": True, "double_answer": True},     # candidates before the answer, answer twice
+    {"json_frames": True},                                 # JSON text frames instead of msgpack
+])
+def test_fal_plugin_every_way_fal_may_answer(monkeypatch, kwargs):
+    from mirrorcall.engines import fal_lucy
+    srv = FakeFal(**kwargs)
+    _point_fal_client_at(monkeypatch, srv)
+    if kwargs.get("ice") == "none":
+        monkeypatch.setattr(fal_lucy, "FALLBACK_ICE", [{"urls": srv.stun.url}])   # stands in for Google's
+    try:
+        _, got, errs, _, b = _run_fal(srv)
+        assert len(got) >= 15 and not errs, (len(got), errs)
+        if kwargs.get("ice") in ("separate", "none"):
+            assert srv.stun.hits >= 1
+    finally:
+        srv.stop()
+
+
+def test_fal_plugin_reaches_the_chosen_model(fal_server):
+    _, got, errs, _, _ = _run_fal(fal_server, model="decart/lucy-2-6", frames=5)
+    assert fal_server.path == "/decart/lucy-2-6/realtime" and fal_server.token_apps == ["lucy-2-6"]
+    assert len(got) >= 5, errs
+
+
 def test_fal_plugin_in_a_live_call(fal_server, monkeypatch):
     """Full Look on the fal platform inside the real pipeline (the app as used)."""
     monkeypatch.setattr(full_look, "DecartBackend", DecartBackend)        # not the stand-in: real plug-ins
     monkeypatch.setenv("MIRRORCALL_FULLLOOK_PLATFORM", "fal")
-    monkeypatch.setenv("FAL_API_KEY", "fal_test_key_1234567890")
+    monkeypatch.setenv("FAL_API_KEY", FakeFal.KEY)
     img, lm = _face()
     p = _pipeline(img, lm)
     p.start()
@@ -476,25 +591,33 @@ def test_fal_plugin_in_a_live_call(fal_server, monkeypatch):
     assert out is not None
 
 
-def test_fal_plugin_bad_key_and_no_credits(monkeypatch):
-    import fal_client.client as fc
+@pytest.mark.parametrize("fail,key,model,words", [
+    ("bad_key", "fal_wrong_key_1234567890", None, "did not accept this API key"),
+    ("locked", FakeFal.KEY, None, "no credits"),
+    ("x_fal_error", FakeFal.KEY, None, "no credits"),
+    ("model_error", FakeFal.KEY, None, "smaller than 512x512"),
+    (None, FakeFal.KEY, "decart/lucy-2-1", "no longer offers this Lucy model"),
+])
+def test_fal_plugin_problems_in_plain_words(monkeypatch, fail, key, model, words):
     from mirrorcall.engines.fal_lucy import FalLucyBackend
-    for v in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"):
-        monkeypatch.delenv(v, raising=False)
-    monkeypatch.setenv("NO_PROXY", "127.0.0.1,localhost")
     img, lm = _face()
     ref = full_look.reference_jpeg(img, lm)
-    for kwargs, key, words in (({"reject_key": True}, "fal_wrong_key_1234567890", "API key"),
-                               ({"no_credits": True}, "fal_test_key_1234567890", "credits")):
-        srv = FakeFal(**kwargs)
-        monkeypatch.setattr(fc, "REST_URL", f"http://127.0.0.1:{srv.port}")
-        monkeypatch.setattr(fc, "REALTIME_URL_FORMAT", f"ws://127.0.0.1:{srv.port}/")
-        try:
-            b = FalLucyBackend(key, ref, lambda f: None, lambda s: None, lambda s: None, lambda e: None)
-            with pytest.raises(EngineUnavailable, match=words):
-                b.start(timeout=15)
-        finally:
-            srv.stop()
+    srv = FakeFal(fail=fail)
+    _point_fal_client_at(monkeypatch, srv)
+    try:
+        b = FalLucyBackend(key, ref, lambda f: None, lambda s: None, lambda s: None, lambda e: None, model=model)
+        with pytest.raises(EngineUnavailable, match=words):
+            b.start(timeout=15)
+    finally:
+        srv.stop()
+
+
+def test_lucy_2_6_on_fal_goes_away_on_dec_27():
+    models = (("decart/lucy-2-5", "Lucy 2.5"), ("decart/lucy-2-6", "Lucy 2.6"))
+    from datetime import date
+    assert [m for m, _ in full_look._offered(models, date(2026, 12, 26))] == ["decart/lucy-2-5", "decart/lucy-2-6"]
+    assert [m for m, _ in full_look._offered(models, date(2026, 12, 27))] == ["decart/lucy-2-5"]
+    assert full_look.PLATFORMS["fal"].default_model == "decart/lucy-2-5"   # fal's own client default
 
 
 def test_platforms_keep_their_own_keys(tmp_path, monkeypatch):

@@ -17,6 +17,7 @@ import re
 import threading
 import time
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 from typing import Callable, Dict, Optional, Tuple
 
@@ -62,10 +63,22 @@ class Platform:
         return self.title.split(" (")[0]
 
 
+# Models a platform has said it will remove: hidden from this date on (a saved choice falls back to the
+# platform's default). fal's page for decart/lucy-2-6/realtime: "This model will be removed on
+# December 27, 2026." fal's own Lucy client (@fal-ai/client 1.11) defaults to decart/lucy-2-5.
+RETIRES = {"decart/lucy-2-6": date(2026, 12, 27)}
+
+
+def _offered(models, today: Optional[date] = None):
+    today = today or date.today()
+    return tuple((m, n) for m, n in models if m not in RETIRES or today < RETIRES[m])
+
+
 PLATFORMS: Dict[str, Platform] = {
     "fal": Platform("fal", "fal.ai", "https://fal.ai/dashboard/keys",
                     "about $0.02 per second (fal.ai price)", lambda: _fal_backend(),
-                    (("decart/lucy-2-6", "Lucy 2.6 (newest)"), ("decart/lucy-2-5", "Lucy 2.5"))),
+                    _offered((("decart/lucy-2-5", "Lucy 2.5"),
+                              ("decart/lucy-2-6", "Lucy 2.6 (fal removes it on Dec 27, 2026)")))),
     "decart": Platform("decart", "Decart (direct)", "https://platform.decart.ai",
                        "about $0.02 per second (Decart price)", lambda: DecartBackend,
                        (("lucy-2.6", "Lucy 2.6 (newest)"), ("lucy-latest", "Lucy - always the latest"),

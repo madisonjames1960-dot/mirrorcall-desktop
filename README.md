@@ -76,13 +76,17 @@ real picture and the speed) → **Use in calls: Full Look**.
 
 | Platform | Models | Key | Price (from the platform) |
 |---|---|---|---|
-| fal.ai | Lucy 2.6 (default), Lucy 2.5 | https://fal.ai/dashboard/keys | about $0.02 per second |
+| fal.ai | Lucy 2.5 (default), Lucy 2.6 (fal removes it on Dec 27, 2026; hidden from then on) | https://fal.ai/dashboard/keys | about $0.02 per second |
 | Decart (direct) | Lucy 2.6 (default), Lucy latest, Lucy 2.5, Lucy 2.1 | https://platform.decart.ai | about $0.02 per second |
 
 - Paid per second on your own account; the Live Session page shows the time used.
 - Each platform keeps its own key, stored only on this computer (`full_look.json` in the MirrorCall
   data folder). A new platform or model must pass its own test before it is used in calls.
 - The result is AI-generated, so it can look slightly different from a camera picture.
+- The fal.ai connection follows fal's own Lucy client step by step (`@fal-ai/client` 1.11,
+  `src/realtime/lucy.js`): model input first, then `ready` (with or without STUN/TURN servers, or a separate
+  `iceservers` message, or Google's STUN after 1 second), WebRTC offer, `icecandidate`s kept until the
+  `answer`, a repeated answer ignored. `tests/test_fulllook.py` plays fal's side in each of these ways.
 
 **Your fal.ai balance and usage** (Upgrades page, under Full Look, when fal.ai is chosen): what is left on
 your fal.ai account, about how many minutes of Full Look that is, what you spent in the last 30 days (per
