@@ -26,6 +26,9 @@ change a background from words, so MirrorCall does this part on your laptop, for
    - If the PC does not have **OBS Studio**, the installer adds it automatically. It provides the
      "OBS Virtual Camera" that Zoom, Teams, Meet and MirrorCall's own call page use.
 4. Open **MirrorCall** from the desktop shortcut.
+5. **Activate:** the first time, MirrorCall shows this computer's code. Send it to your MirrorCall
+   seller (the **Send on WhatsApp** button does this), paste the key you get back, then press
+   **Activate**. The key works on this computer only.
 
 Optional, for audio routing: install **VB-CABLE** from https://vb-audio.com/Cable/ and restart.
 
@@ -118,6 +121,27 @@ the two browsers (WebRTC, encrypted); the server only connects them. Only you ca
 need your **host key** (Settings → Calls, saved encrypted). Rooms allow 1 host + 1 guest and expire after
 3 hours. The guest always sees an "AI twin" notice.
 
+## 6b. Licence keys (seller)
+
+MirrorCall only opens with a key made for that one computer. Only the seller's call server can make
+keys, because only it holds the secret signing key.
+
+- **Make a key:** open `https://mirrorcall.site/keys`, type the Key Maker password, the customer's name,
+  their computer code and how long the key lasts (1 month, 3 months, 1 year or no end date) → **Make key**
+  → **Copy WhatsApp message**. Save the key ID with the customer's name.
+- **Switch a key off:** in Render (mirrorcall-calls → Environment) add its key ID to
+  `MIRRORCALL_BLOCKED_KEYS` (IDs separated by commas). MirrorCall checks this list each time it opens,
+  when online. If the server is asleep or the PC is offline, MirrorCall keeps working and checks again
+  next time.
+- **New computer:** the customer sends the new computer's code; make a new key (and block the old one
+  if you want).
+- **Server settings (Render):** `MIRRORCALL_LICENCE_SIGNING_KEY` (secret signing key),
+  `MIRRORCALL_LICENCE_PASSWORD` (Key Maker password, 12+ characters, not the host key),
+  `MIRRORCALL_BLOCKED_KEYS` (optional). The matching public key is `PUBLIC_KEY_B64` in
+  `mirrorcall/licence.py`; a new signing key means a new installer.
+- **Limits:** a key copied to another PC is refused. Because this code is public, a skilled person
+  could build a copy without the check. Copies from before version 0.3.0 have no key check.
+
 ## 7. Building the installer (developers)
 
 The installer is built automatically by GitHub on a real Windows machine every time code is
@@ -154,8 +178,9 @@ mirrorcall/
   video_out.py     virtual camera output (uses obs_camera.py)
   profiles.py      twins, consent, export/delete
   secure_store.py  encryption
+  licence.py       licence keys: this PC's code, key check, block-list check
   ui/              desktop app (PySide6)
 cloudface/         cloud Face Swap GPU server (runs on RunPod) + access codes + seller guide
-callserver/        call rooms + signaling (aiohttp), host and guest pages
+callserver/        call rooms + signaling (aiohttp), host and guest pages, Key Maker (licence_keys.py)
 tests/             automated tests
 ```

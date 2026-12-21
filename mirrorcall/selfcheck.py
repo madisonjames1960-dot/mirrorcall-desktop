@@ -202,6 +202,27 @@ def _check_virtual_camera() -> str:
         cam.stop()
 
 
+def _check_licence() -> str:
+    """Key check parts work in the built app: this PC's code, and a signed test key is accepted."""
+    import base64
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+    from . import licence
+
+    raw = licence._raw_machine_id()
+    if sys.platform == "win32" and not raw.startswith("win:"):
+        raise RuntimeError("Could not read Windows' machine ID")
+    code = licence.computer_code()
+    sk = Ed25519PrivateKey.generate()
+    pub = base64.urlsafe_b64encode(sk.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)).decode()
+    body = base64.urlsafe_b64encode(json.dumps({"v": 1, "i": "KSELFTST", "n": "self-check",
+                                                "m": code, "e": 0, "t": 0}).encode()).decode().rstrip("=")
+    sig = base64.urlsafe_b64encode(sk.sign(f"MCK1.{body}".encode())).decode().rstrip("=")
+    licence.check_key(f"MCK1.{body}.{sig}", public_b64=pub)
+    built_in = "ready" if licence._public_key() is not None else "NOT SET"
+    return f"computer code {code}; seller key built in: {built_in}"
+
+
 CHECKS: list[tuple[str, Callable[[], str]]] = [
     ("imports", _check_imports),
     ("assets", _check_assets),
@@ -210,6 +231,7 @@ CHECKS: list[tuple[str, Callable[[], str]]] = [
     ("background", _check_background),
     ("full_look_parts", _check_full_look_parts),
     ("window", _check_window),
+    ("licence", _check_licence),
 ]
 
 

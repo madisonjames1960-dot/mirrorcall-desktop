@@ -62,3 +62,7 @@ h2.gap{margin-top:18px}
 .logo-big{width:56px;height:56px;border-radius:16px;margin:0 auto 6px;background:linear-gradient(135deg,#3ddc97,#2a8cff)}
 body.guest .stage .controls{bottom:calc(16px + env(safe-area-inset-bottom))}
 body.guest .stage video.self{bottom:calc(84px + env(safe-area-inset-bottom))}
+
+/* Key Maker */
+main.keys{display:grid;gap:16px;padding:16px;max-width:620px;width:100%;margin:0 auto}
+main.keys select{margin-bottom:4px}

@@ -342,7 +342,7 @@ async def security_headers(request: web.Request, handler):
 
 
 def build_app(host_key: str, ice_servers: list[dict] | None = None,
-              turn: TurnProvider | None = None) -> web.Application:
+              turn: TurnProvider | None = None, keymaker=None) -> web.Application:
     srv = CallServer(host_key, ice_servers, turn)
     app = web.Application(middlewares=[security_headers], client_max_size=16 * 1024)
     app["server"] = srv
@@ -354,6 +354,8 @@ def build_app(host_key: str, ice_servers: list[dict] | None = None,
     app.router.add_get("/api/rooms/{room}", srv.room_info)
     app.router.add_post("/api/rooms/{room}/resume", srv.resume_room)
     app.router.add_get("/ws", srv.websocket)
+    from . import licence_keys                                    # Key Maker + licence check
+    licence_keys.add_routes(app, ip_of=srv._ip, maker=keymaker)
     app.router.add_static("/static/", STATIC, show_index=False)
     app.router.add_get(r"/{room:[A-Za-z0-9_-]{8,20}}", srv.join_page)  # short invite link
 

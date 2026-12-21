@@ -8,8 +8,9 @@ from logging.handlers import RotatingFileHandler
 from PySide6.QtWidgets import (QApplication, QHBoxLayout, QListWidget, QMainWindow, QMessageBox,
                                QStackedWidget, QVBoxLayout, QWidget)
 
-from .. import APP_NAME, __version__
+from .. import APP_NAME, __version__, licence
 from ..paths import log_file
+from .activate import LicenceWatcher, ensure_licence
 from .pages import DashboardPage, LivePage, SettingsPage, StudioPage
 from .state import AppState
 from .upgradespage import UpgradesPage
@@ -78,6 +79,9 @@ def run() -> int:
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
     apply_theme(app)
+    lic = ensure_licence()
+    if lic is None:
+        return 0
     try:
         st = AppState()
     except Exception as e:
@@ -86,4 +90,15 @@ def run() -> int:
         return 1
     w = MainWindow(st)
     w.show()
+    left = lic.days_left(licence.best_now(licence.load_state()))
+    if left is not None and left <= 7:
+        QMessageBox.information(w, APP_NAME, f"Your MirrorCall key ends on {lic.ends_text()} "
+                                f"({left} day{'s' if left != 1 else ''} left). Ask your seller for a new key.")
+    watcher = LicenceWatcher(w)                       # lives as long as the window
+
+    def stop(reason: str):
+        QMessageBox.warning(w, APP_NAME, reason)
+        w.close()
+    watcher.stop.connect(stop)
+    licence.check_online_in_background(lic, watcher.stop.emit)
     return app.exec()

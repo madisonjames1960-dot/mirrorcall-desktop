@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>MirrorCall – Key Maker</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="bar">
+  <div class="logo"></div><h1>MirrorCall Key Maker</h1><span class="ver">Private</span>
+</header>
+
+<main class="keys">
+  <section class="panel">
+    <h2>Make a key</h2>
+    <label for="pw">Key Maker password</label>
+    <input type="password" id="pw" autocomplete="current-password">
+
+    <label for="name">Customer name</label>
+    <input type="text" id="name" maxlength="60" placeholder="e.g. Acme Ltd – Tola">
+
+    <label for="code">Their computer code</label>
+    <input type="text" id="code" maxlength="40" placeholder="ABCD-EFGH-JKLM-NPQR" autocapitalize="characters" spellcheck="false">
+    <p class="hint">They see it on MirrorCall's Activate screen and can send it to you on WhatsApp.</p>
+
+    <label for="days">How long the key lasts</label>
+    <select id="days">
+      <option value="30">1 month</option>
+      <option value="90">3 months</option>
+      <option value="365" selected>1 year</option>
+      <option value="0">No end date</option>
+    </select>
+
+    <div class="row"><button class="btn primary" id="make">Make key</button></div>
+    <p class="hint warn" id="err"></p>
+  </section>
+
+  <section class="panel hidden" id="result">
+    <h2>Key ready</h2>
+    <p class="hint" id="summary"></p>
+    <div class="link" id="key"></div>
+    <div class="row">
+      <button class="btn" id="copyKey">Copy key</button>
+      <button class="btn wa" id="copyMsg">Copy WhatsApp message</button>
+    </div>
+    <p class="hint">Save the key ID with the customer's name. To switch this key off later, add its ID to
+      <b>MIRRORCALL_BLOCKED_KEYS</b> in Render.</p>
+  </section>
+</main>
+<script src="/static/keys.js"></script>
+</body>
+</html>

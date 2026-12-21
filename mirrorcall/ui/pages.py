@@ -1,6 +1,7 @@
 """The four main screens: Dashboard, Twin Studio, Live Session, Settings."""
 from __future__ import annotations
 
+import html
 import os
 import subprocess
 import sys
@@ -621,6 +622,11 @@ class SettingsPage(QWidget):
         l1.addLayout(row)
         lay.addWidget(g1)
 
+        gl = QGroupBox("Your MirrorCall key")
+        ll = QVBoxLayout(gl)
+        ll.addWidget(label(self.licence_text(), "muted"))
+        lay.addWidget(gl)
+
         g2 = QGroupBox("Looks")
         l2 = QVBoxLayout(g2)
         # only looks that are set up and proven to work are shown
@@ -727,6 +733,18 @@ class SettingsPage(QWidget):
         self.st.settings.save()
         if self.st.pipeline:
             self.st.pipeline.cfg.extra_video_delay_ms = int(v)
+
+    @staticmethod
+    def licence_text() -> str:
+        from .. import licence
+        code = licence.computer_code()
+        try:
+            lic = licence.current()
+        except licence.LicenceError:
+            return f"No working key. Computer code: <b>{code}</b>"
+        who = f"Made for <b>{html.escape(lic.name)}</b>. " if lic.name else ""
+        return (f"{who}Ends: <b>{lic.ends_text()}</b>. Key {html.escape(lic.key_id)}, "
+                f"for this computer only ({code}).")
 
     def save_calls(self):
         try:
