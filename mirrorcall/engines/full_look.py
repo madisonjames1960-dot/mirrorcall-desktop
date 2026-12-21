@@ -63,10 +63,12 @@ class Platform:
         return self.title.split(" (")[0]
 
 
-# Models a platform has said it will remove: hidden from this date on (a saved choice falls back to the
+# Models a platform has said it will remove: hidden from that date on (a saved choice falls back to the
 # platform's default). fal's page for decart/lucy-2-6/realtime: "This model will be removed on
-# December 27, 2026." fal's own Lucy client (@fal-ai/client 1.11) defaults to decart/lucy-2-5.
-RETIRES = {"decart/lucy-2-6": date(2026, 12, 27)}
+# December 27, 2026." fal's changelog lists Decart, Lucy 2.5 and Lucy 2.6 as stopping on Dec 27, 2026 at
+# 00:00 PT (08:00 UTC), and gives no reason. Decart's own platform keeps them (Decart (direct) below).
+FAL_LUCY_ENDS = date(2026, 12, 27)
+RETIRES = {"decart/lucy-2-6": FAL_LUCY_ENDS, "decart/lucy-2-5": FAL_LUCY_ENDS}
 
 
 def _offered(models, today: Optional[date] = None):
@@ -77,14 +79,14 @@ def _offered(models, today: Optional[date] = None):
 PLATFORMS: Dict[str, Platform] = {
     "fal": Platform("fal", "fal.ai", "https://fal.ai/dashboard/keys",
                     "about $0.02 per second (fal.ai price)", lambda: _fal_backend(),
-                    _offered((("decart/lucy-2-5", "Lucy 2.5"),
-                              ("decart/lucy-2-6", "Lucy 2.6 (fal removes it on Dec 27, 2026)")))),
+                    _offered((("decart/lucy-2-5", "Lucy 2.5 (fal stops it on Dec 27, 2026)"),
+                              ("decart/lucy-2-6", "Lucy 2.6 (fal stops it on Dec 27, 2026)")))),
     "decart": Platform("decart", "Decart (direct)", "https://platform.decart.ai",
                        "about $0.02 per second (Decart price)", lambda: DecartBackend,
                        (("lucy-2.6", "Lucy 2.6 (newest)"), ("lucy-latest", "Lucy - always the latest"),
                         ("lucy-2.5", "Lucy 2.5"), ("lucy-2.1", "Lucy 2.1 (older)"))),
 }
-DEFAULT_PLATFORM = "fal"
+DEFAULT_PLATFORM = "fal" if PLATFORMS["fal"].models else "decart"   # fal: no Lucy after Dec 27, 2026
 _MODEL_OK = re.compile(r"^[a-z0-9][a-z0-9./-]{1,79}$")
 
 
@@ -382,6 +384,9 @@ class FullLookEngine(TwinEngine):
         except Exception:
             return "Full Look needs the livekit package (run install.bat again)."
         plat = current_platform()
+        if not PLATFORMS[plat].models:
+            return (f"{PLATFORMS[plat].short} stopped offering Decart's Lucy on Dec 27, 2026. Choose "
+                    "Decart (direct) on the Upgrades page.")
         if plat == "fal":
             try:
                 import aiortc  # noqa: F401

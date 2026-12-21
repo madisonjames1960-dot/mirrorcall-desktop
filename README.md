@@ -76,7 +76,7 @@ real picture and the speed) → **Use in calls: Full Look**.
 
 | Platform | Models | Key | Price (from the platform) |
 |---|---|---|---|
-| fal.ai | Lucy 2.5 (default), Lucy 2.6 (fal removes it on Dec 27, 2026; hidden from then on) | https://fal.ai/dashboard/keys | about $0.02 per second |
+| fal.ai | Lucy 2.5 (default), Lucy 2.6 - fal stops all Decart Lucy models on Dec 27, 2026 (hidden from then on; use Decart direct) | https://fal.ai/dashboard/keys | about $0.02 per second |
 | Decart (direct) | Lucy 2.6 (default), Lucy latest, Lucy 2.5, Lucy 2.1 | https://platform.decart.ai | about $0.02 per second |
 
 - Paid per second on your own account; the Live Session page shows the time used.

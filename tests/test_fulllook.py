@@ -612,12 +612,20 @@ def test_fal_plugin_problems_in_plain_words(monkeypatch, fail, key, model, words
         srv.stop()
 
 
-def test_lucy_2_6_on_fal_goes_away_on_dec_27():
-    models = (("decart/lucy-2-5", "Lucy 2.5"), ("decart/lucy-2-6", "Lucy 2.6"))
+def test_lucy_on_fal_goes_away_on_dec_27(monkeypatch):
     from datetime import date
-    assert [m for m, _ in full_look._offered(models, date(2026, 12, 26))] == ["decart/lucy-2-5", "decart/lucy-2-6"]
-    assert [m for m, _ in full_look._offered(models, date(2026, 12, 27))] == ["decart/lucy-2-5"]
-    assert full_look.PLATFORMS["fal"].default_model == "decart/lucy-2-5"   # fal's own client default
+    models = (("decart/lucy-2-5", "Lucy 2.5"), ("decart/lucy-2-6", "Lucy 2.6"), ("lucy-2.6", "Decart's own"))
+    assert [m for m, _ in full_look._offered(models, date(2026, 12, 26))] == ["decart/lucy-2-5", "decart/lucy-2-6",
+                                                                              "lucy-2.6"]
+    assert [m for m, _ in full_look._offered(models, date(2026, 12, 27))] == ["lucy-2.6"]   # Decart direct stays
+    if date.today() < full_look.FAL_LUCY_ENDS:
+        assert full_look.PLATFORMS["fal"].default_model == "decart/lucy-2-5"   # fal's own client default
+    # after the date: fal shows no model and Full Look says to choose Decart (direct)
+    empty = full_look.Platform("fal", "fal.ai", "", "", lambda: None, ())
+    monkeypatch.setitem(full_look.PLATFORMS, "fal", empty)
+    monkeypatch.setenv("MIRRORCALL_FULLLOOK_PLATFORM", "fal")
+    monkeypatch.setenv("FAL_API_KEY", "fal_key_abcdefghijklmnop")
+    assert "Decart (direct)" in FullLookEngine.availability()
 
 
 def test_platforms_keep_their_own_keys(tmp_path, monkeypatch):
