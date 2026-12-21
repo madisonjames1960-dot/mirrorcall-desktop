@@ -298,9 +298,11 @@ class FalLucyBackend:
             self._ticker = asyncio.ensure_future(self._tick())
 
     async def _tick(self) -> None:
+        n = 0
         while not self._stop and self._started_at is not None:
             await asyncio.sleep(1)
-            self.on_tick(int(time.time() - self._started_at))
+            n += 1                                    # Windows timers can wake a few ms early: count, then check
+            self.on_tick(max(n, int(time.time() - self._started_at)))
 
     async def _cleanup(self) -> None:
         if self._grace is not None:
