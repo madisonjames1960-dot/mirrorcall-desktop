@@ -22,6 +22,7 @@ from ..paths import data_dir
 from ..pipeline import list_cameras
 from ..profiles import CONSENT_TEXT, ConsentRecord, check_photo
 from .. import calls
+from .. import fal_account
 from .startcall import StartCall
 from .state import AppState, CameraCheck
 from .widgets import Card, VideoView, label
@@ -487,6 +488,8 @@ class LivePage(QWidget):
         for c in (self.chk_voice, self.chk_vcam, self.chk_sync):
             c.toggled.connect(self.save_options)
         self._loading = False
+        self._fal_job = None          # background read of the fal.ai balance during a Full Look session
+        self._fal_next = 0.0
         self.refresh_devices()
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.tick)
@@ -538,6 +541,7 @@ class LivePage(QWidget):
             self.twin_view.clear_frame()
             self.cam_view.clear_frame()
         else:
+            self._fal_next = 0.0                  # read the fal.ai balance again as the session starts
             msg = self.st.start_session()
             if self.st.pipeline is None:
                 QMessageBox.warning(self, APP_NAME, msg or "Could not start.")
@@ -568,6 +572,34 @@ class LivePage(QWidget):
         hours = f" | {left:.1f} hours left" if isinstance(left, (int, float)) else ""
         return f"<br>Cloud: {st.get('delay_ms', 0)} ms delay{hours}"
 
+    FAL_RECHECK_S = 300
+
+    def _fal_balance(self, p) -> str:
+        """During Full Look on fal.ai: the balance (read at the start, then every 5 minutes), warned when low."""
+        eng = getattr(p, "_engine", None)
+        if getattr(eng, "name", "") != "full_look" or getattr(eng, "platform", "") != "fal":
+            return ""
+        if self._fal_job is not None and self._fal_job.done:
+            self._fal_job = None
+        now = time.time()
+        if self._fal_job is None and now >= self._fal_next:
+            self._fal_next = now + self.FAL_RECHECK_S
+            from ..engines import full_look
+            flk, bk = full_look.load_key(platform="fal"), fal_account.load_billing_key()
+            if flk or bk:
+                self._fal_job = fal_account.BackgroundCheck(flk, bk, with_usage=False)
+        rep = fal_account.last_report
+        if rep is None or rep.balance is None:
+            return ""
+        b = rep.balance
+        mins = fal_account.full_look_minutes_left(b.amount)
+        text = f"fal.ai balance: {fal_account.money(b.amount, b.currency)} (about {mins} min of Full Look)"
+        if rep.empty:
+            return f"<br><span style='color:#FF7B7B'>{text} - empty, add credit on fal.ai</span>"
+        if rep.low:
+            return f"<br><span style='color:#FFC66D'>{text} - running low</span>"
+        return f"<br>{text}"
+
     def tick(self):
         p = self.st.pipeline
         self.start_btn.setText("Stop session" if self.st.session_running else "Start session")
@@ -588,6 +620,7 @@ class LivePage(QWidget):
             f"Audio delay: {audio}<br>End-to-end: {s.latency_ms:.0f} ms<br>Virtual camera: {s.vcam}"
             + f"<br>Engine: {ENGINES[s.engine].title if s.engine in ENGINES else s.engine}"
             + self._cloud_status(p)
+            + self._fal_balance(p)
             + (f"<br><span style='color:#FFC66D'>{s.notice}</span>" if s.notice else "")
             + (f"<br><span style='color:#FF7B7B'>{s.error}</span>" if s.error else ""))
         if s.status == "Error" and not p.running:
@@ -646,7 +679,8 @@ class SettingsPage(QWidget):
         l4.addWidget(label("Face Swap test on this laptop: free.<br>"
                            "Face Swap on a cloud GPU: uses the hours on your access code.<br>"
                            "Full Look: paid per second to the platform you connect (fal.ai or Decart), "
-                           "on your own account. The Live Session page shows the time used.", "muted"))
+                           "on your own account. The Live Session page shows the time used. With fal.ai, Upgrades shows "
+                           "your balance and what you spent.", "muted"))
         lay.addWidget(g4)
 
         gc = QGroupBox("Calls (Start call button)")

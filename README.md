@@ -84,6 +84,16 @@ real picture and the speed) → **Use in calls: Full Look**.
   data folder). A new platform or model must pass its own test before it is used in calls.
 - The result is AI-generated, so it can look slightly different from a camera picture.
 
+**Your fal.ai balance and usage** (Upgrades page, under Full Look, when fal.ai is chosen): what is left on
+your fal.ai account, about how many minutes of Full Look that is, what you spent in the last 30 days (per
+day and per model), a warning under $5, and an **Add credit on fal.ai** button. During a Full Look call
+the Live Session page shows the balance too (read at the start, then every 5 minutes).
+fal.ai's normal "API" key (the one that runs Full Look) can't read billing, so make a second key on
+https://fal.ai/dashboard/keys with the **Billing** preset and paste it in the billing key box. That key
+can only read - it can't run models or spend money. It is saved encrypted on this computer
+(`fal_billing_key.bin`). Figures come from fal.ai's own usage API (`/v1/account/billing`,
+`/v1/models/usage`); the final bill is on fal.ai.
+
 **Adding another platform:** write one small backend class (start / send / close) and add one entry to
 `PLATFORMS` in `mirrorcall/engines/full_look.py` (its title, key page, price and models). The rest of the
 app stays the same. Each service has its own connection method, so each needs its own backend.

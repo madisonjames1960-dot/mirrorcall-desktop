@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QGroupBox, QHBoxLayout, QLa
 from .. import cloud, faceswap, upgrades
 from ..engines import ENGINES
 from ..engines import full_look
+from .falaccount import FalAccountBox
 from .state import AppState
 from .widgets import label
 
@@ -178,6 +179,8 @@ class UpgradesPage(QWidget):
         urow.addWidget(self.look_box, 1)
         l6.addLayout(urow)
         lay.addWidget(g6)
+        self.fal_box = FalAccountBox(lambda url: self.open_url(url))     # balance and spend (fal.ai only)
+        lay.addWidget(self.fal_box)
         self._full_testing = None
         self._full_result = None
         self.full_timer = QTimer(self)
@@ -196,6 +199,11 @@ class UpgradesPage(QWidget):
         self._fill_models()
         self.refresh()
 
+    def showEvent(self, e):
+        super().showEvent(e)
+        if full_look.current_platform() == "fal":
+            self.fal_box.check_if_old()        # opening the page reads the balance (if it is a few minutes old)
+
     # ---------- state ----------
     def _fill_models(self) -> None:
         plat = full_look.PLATFORMS[full_look.current_platform()]
@@ -213,6 +221,9 @@ class UpgradesPage(QWidget):
 
     def _refresh_full(self) -> None:
         plat = full_look.PLATFORMS[full_look.current_platform()]
+        self.fal_box.setVisible(plat.id == "fal")
+        if plat.id == "fal":
+            self.fal_box.update_view()
         name = plat.short
         self.platform_lbl.setText(f"Get a key: <a href='{plat.key_page}'>{plat.key_page}</a> - price: {plat.price}. "
                                   "The key is kept only on this computer.")
@@ -383,6 +394,8 @@ class UpgradesPage(QWidget):
             self.full_lbl.setText(_c(str(e), WARN))
             return
         self.decart_edit.clear()
+        if full_look.current_platform() == "fal":
+            self.fal_box.key_changed()
         self.run_full_test()
 
     def _forget_full_test(self):
@@ -419,6 +432,8 @@ class UpgradesPage(QWidget):
 
     def forget_decart_key(self):
         full_look.forget_key()
+        if full_look.current_platform() == "fal":
+            self.fal_box.key_changed()
         self._reset_full_look()
         self.refresh()
 
