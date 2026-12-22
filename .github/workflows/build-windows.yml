@@ -221,14 +221,20 @@ jobs:
           New-ItemProperty HKLM:\SOFTWARE\Policies\Microsoft\Edge -Name HeadlessModeEnabled -Value 0 -PropertyType DWord -Force | Out-Null
           $env:MIRRORCALL_HOME = "$PWD\home-policy"
           $env:QT_QPA_PLATFORM = "offscreen"
-          $p = Start-Process "$env:ProgramFiles\MirrorCall\MirrorCall.exe" -ArgumentList "--uitest","uitest-edge-rule.json" -PassThru
-          $null = $p.Handle
-          $done = $p.WaitForExit(900000)
+          # Once as on this machine (Chrome is here too), once as on a PC with Edge only (no Chrome).
+          foreach ($run in @(@{name = "edge-rule"; browser = ""}, @{name = "edge-rule-edge-only"; browser = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"})) {
+            $env:MIRRORCALL_HOME = "$PWD\home-$($run.name)"
+            $env:MIRRORCALL_BROWSER = $run.browser
+            $p = Start-Process "$env:ProgramFiles\MirrorCall\MirrorCall.exe" -ArgumentList "--uitest","uitest-$($run.name).json" -PassThru
+            $null = $p.Handle
+            if (-not $p.WaitForExit(900000)) { Stop-Process -Id $p.Id -Force; throw "The walk-through took longer than 15 minutes" }
+            "== $($run.name)"
+            $r = Get-Content "uitest-$($run.name).json" | ConvertFrom-Json
+            $r.steps | Format-List | Out-String -Width 400
+            if (-not $r.ok) { throw "Walk-through $($run.name) failed" }
+          }
+          Remove-Item Env:MIRRORCALL_BROWSER
           Remove-Item HKLM:\SOFTWARE\Policies\Microsoft\Edge -Recurse -Force
-          if (-not $done) { Stop-Process -Id $p.Id -Force; throw "The walk-through took longer than 15 minutes" }
-          $r = Get-Content uitest-edge-rule.json | ConvertFrom-Json
-          $r.steps | Format-List | Out-String -Width 400
-          if (-not $r.ok) { throw "Walk-through with the Edge rule failed" }
 
       - name: Uninstall test
         run: |
