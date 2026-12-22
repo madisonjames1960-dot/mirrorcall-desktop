@@ -1,0 +1,2 @@
+# Xmax Web SDK: keep the official files byte for byte (their SHA-256 sums are checked)
+mirrorcall/assets/xmax/sdk/** -text
