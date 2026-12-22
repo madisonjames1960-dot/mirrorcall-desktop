@@ -9,7 +9,7 @@ def test_selfcheck_passes_and_writes_report(tmp_path):
     report = json.loads(out.read_text())
     assert report["ok"] is True
     assert set(report["checks"]) == {"imports", "assets", "face_tracking", "body_tracking", "background",
-                                    "full_look_parts", "window", "licence"}
+                                    "full_look_parts", "avatar_parts", "window", "licence"}
     assert report["checks"]["face_tracking"]["detail"] == "478 face points found"
     assert report["checks"]["background"]["detail"] == "background picture works"
     assert report["checks"]["licence"]["detail"].startswith("computer code ")
