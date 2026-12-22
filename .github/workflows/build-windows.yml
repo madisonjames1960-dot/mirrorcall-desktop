@@ -92,14 +92,21 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # Wait for one program only (Start-Process -Wait would also wait for MirrorCall reopening).
+          function Run-Wait($file, $argv, $sec) {
+            $p = Start-Process $file -ArgumentList $argv -PassThru
+            $null = $p.Handle
+            if (-not $p.WaitForExit($sec * 1000)) { Stop-Process -Id $p.Id -Force; throw "$file $argv took longer than $sec s" }
+            return $p.ExitCode
+          }
           # 1. Install the real 0.6.0 (from its release build) like a customer had it.
           $arts = Invoke-RestMethod -Headers @{Authorization = "Bearer $env:GH_TOKEN"} "https://api.github.com/repos/${{ github.repository }}/actions/runs/51068609097/artifacts"
           $a = $arts.artifacts | Where-Object name -eq "MirrorCall-Setup" | Select-Object -First 1
           Invoke-WebRequest -Headers @{Authorization = "Bearer $env:GH_TOKEN"} $a.archive_download_url -OutFile old.zip
           Expand-Archive old.zip -DestinationPath old -Force
           $old = (Get-ChildItem old\MirrorCall-Setup-0.6.0.exe).FullName
-          $p = Start-Process $old -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/LOG=install-old.log" -Wait -PassThru
-          if ($p.ExitCode -ne 0) { throw "0.6.0 install failed" }
+          $code = Run-Wait $old @("/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/LOG=install-old.log") 900
+          if ($code -ne 0) { throw "0.6.0 install failed" }
           $reg = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{6E3B2C1A-7D44-4F2B-9C1E-5A8D0F3B7C21}_is1"
           "Installed before: MirrorCall $((Get-ItemProperty $reg).DisplayVersion)"
           if ((Get-ItemProperty $reg).DisplayVersion -ne "0.6.0") { throw "0.6.0 is not installed" }
@@ -122,17 +129,18 @@ jobs:
           $env:MIRRORCALL_UPDATE_BASE = "http://127.0.0.1:8765/"
           $env:MIRRORCALL_TEST_VERSION = "0.6.0"
           $env:MIRRORCALL_TEST_RELAUNCH = "1"
-          $p = Start-Process "dist\MirrorCall\MirrorCall.exe" -ArgumentList "--update-now","update-result.json" -Wait -PassThru
+          try { $code = Run-Wait "dist\MirrorCall\MirrorCall.exe" @("--update-now","update-result.json") 900 }
+          finally { Get-Content "$env:APPDATA\MirrorCall\updates\install.log" -Tail 25 -ErrorAction SilentlyContinue }
           Remove-Item Env:MIRRORCALL_UPDATE_BASE, Env:MIRRORCALL_TEST_VERSION, Env:MIRRORCALL_TEST_RELAUNCH
           Get-Content update-result.json
           $r = Get-Content update-result.json | ConvertFrom-Json
-          if ($p.ExitCode -ne 0 -or -not $r.ok -or -not $r.verified) { throw "Update failed" }
+          if ($code -ne 0 -or -not $r.ok -or -not $r.verified) { throw "Update failed" }
 
           # 5. Proof: new version installed, MirrorCall reopened, every data file unchanged.
           $now = (Get-ItemProperty $reg).DisplayVersion
           "Installed after: MirrorCall $now"
           if ($now -ne $version) { throw "Installed version is $now, not $version" }
-          $p = Start-Process "$env:ProgramFiles\MirrorCall\MirrorCall.exe" -ArgumentList "--version","installed-version.txt" -Wait -PassThru
+          $null = Run-Wait "$env:ProgramFiles\MirrorCall\MirrorCall.exe" @("--version","installed-version.txt") 120
           $iv = (Get-Content installed-version.txt).Trim()
           "Installed program says: $iv"
           if ($iv -ne $version) { throw "Installed program is $iv" }
@@ -157,7 +165,7 @@ jobs:
           $before2 = (Get-Item "$env:ProgramFiles\MirrorCall\MirrorCall.exe").LastWriteTimeUtc
           $env:MIRRORCALL_UPDATE_BASE = "http://127.0.0.1:8765/"
           $env:MIRRORCALL_TEST_VERSION = "0.6.0"
-          $p = Start-Process "dist\MirrorCall\MirrorCall.exe" -ArgumentList "--update-now","update-swapped.json" -Wait -PassThru
+          $null = Run-Wait "dist\MirrorCall\MirrorCall.exe" @("--update-now","update-swapped.json") 300
           Remove-Item Env:MIRRORCALL_UPDATE_BASE, Env:MIRRORCALL_TEST_VERSION
           Get-Content update-swapped.json
           $r = Get-Content update-swapped.json | ConvertFrom-Json
@@ -198,7 +206,9 @@ jobs:
           set QT_QPA_PLATFORM=offscreen
           start "" /wait "$env:ProgramFiles\MirrorCall\MirrorCall.exe" --uitest "$out\uitest-normal-user.json"
           "@ | Set-Content "$out\walk.cmd" -Encoding ascii
-          Start-Process "$out\walk.cmd" -Credential $cred -LoadUserProfile -Wait -WorkingDirectory $out
+          $p = Start-Process "$out\walk.cmd" -Credential $cred -LoadUserProfile -WorkingDirectory $out -PassThru
+          $null = $p.Handle
+          if (-not $p.WaitForExit(900000)) { Stop-Process -Id $p.Id -Force; throw "The walk-through took longer than 15 minutes" }
           Copy-Item "$out\uitest-normal-user.json" . -ErrorAction SilentlyContinue
           if (-not (Test-Path uitest-normal-user.json)) { throw "The walk-through wrote no result" }
           $r = Get-Content uitest-normal-user.json | ConvertFrom-Json
@@ -211,8 +221,11 @@ jobs:
           New-ItemProperty HKLM:\SOFTWARE\Policies\Microsoft\Edge -Name HeadlessModeEnabled -Value 0 -PropertyType DWord -Force | Out-Null
           $env:MIRRORCALL_HOME = "$PWD\home-policy"
           $env:QT_QPA_PLATFORM = "offscreen"
-          $p = Start-Process "$env:ProgramFiles\MirrorCall\MirrorCall.exe" -ArgumentList "--uitest","uitest-edge-rule.json" -Wait -PassThru
+          $p = Start-Process "$env:ProgramFiles\MirrorCall\MirrorCall.exe" -ArgumentList "--uitest","uitest-edge-rule.json" -PassThru
+          $null = $p.Handle
+          $done = $p.WaitForExit(900000)
           Remove-Item HKLM:\SOFTWARE\Policies\Microsoft\Edge -Recurse -Force
+          if (-not $done) { Stop-Process -Id $p.Id -Force; throw "The walk-through took longer than 15 minutes" }
           $r = Get-Content uitest-edge-rule.json | ConvertFrom-Json
           $r.steps | Format-List | Out-String -Width 400
           if (-not $r.ok) { throw "Walk-through with the Edge rule failed" }
