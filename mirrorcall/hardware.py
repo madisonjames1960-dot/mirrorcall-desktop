@@ -35,8 +35,7 @@ class HardwareInfo:
         return "low"
 
     def recommendation(self) -> str:
-        return ("Face Swap runs on a cloud GPU (or slowly on this laptop as a test). "
-                "Full Look runs on the video platform you connect. Your graphics card is not needed.")
+        return "Full Look runs on Xmax or Decart, so your graphics card is not needed."
 
 
 def _windows_gpus() -> List[str]:

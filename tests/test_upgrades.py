@@ -1,65 +1,40 @@
 """Upgrades: which look is used, the request link, and the safety net during a call."""
 import time
-import urllib.parse
 
 import pytest
 
-from mirrorcall import hardware, upgrades
+from mirrorcall import upgrades
 from mirrorcall.config import Settings
 from mirrorcall.engines import ENGINES
-from mirrorcall.engines.cloud_swap import CloudSwapEngine
 from mirrorcall.engines.full_look import FullLookEngine
-from mirrorcall.engines.local_swap import LocalSwapEngine
 from test_pipeline_ui import FakeCamera, TintSwap
 
 
-def hw(ram=16.0, gpus=()):
-    return hardware.HardwareInfo(os="Windows 11", cpu="Test CPU", cores=4, threads=8, ram_gb=ram, gpus=list(gpus))
-
-
 @pytest.fixture
-def all_installed(monkeypatch):
-    """Pretend the laptop files, a cloud code and a Full Look key are all present."""
-    for cls in (CloudSwapEngine, LocalSwapEngine, FullLookEngine):
-        monkeypatch.setattr(cls, "availability", classmethod(lambda c: None))
+def key_present(monkeypatch):
+    """Pretend a Full Look key (and a browser) are present."""
+    monkeypatch.setattr(FullLookEngine, "availability", classmethod(lambda c: None))
 
 
-def test_only_face_swap_and_full_look_exist():
-    assert set(ENGINES) == {"cloud_swap", "local_swap", "full_look"}
+def test_only_full_look_exists():
+    assert set(ENGINES) == {"full_look"}
 
 
 def test_nothing_set_up_means_no_look(monkeypatch):
-    for k in ("FAL_API_KEY", "DECART_API_KEY"):
-        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setattr(FullLookEngine, "availability", classmethod(lambda c: "Add your API key."))
     s = Settings()
-    assert upgrades.usable_engines(s) == []
-    assert upgrades.swap_engine(s) is None
+    s.extra = {}
+    assert upgrades.usable_engines(s) == [] and upgrades.swap_engine(s) is None
 
 
-def test_look_choice(all_installed):
+def test_full_look_only_after_a_passed_test(key_present):
     s = Settings()
-    assert upgrades.usable_engines(s) == ["local_swap"]           # cloud and Full Look need a passed test
-    assert upgrades.swap_engine(s) == "local_swap"
-    upgrades.save_test(s, upgrades.EngineTest("cloud_swap", True, 20, "ok"))
-    assert upgrades.swap_engine(s) == "cloud_swap"                 # smooth cloud wins over the slow laptop
-    s.local_swap_test = True
-    assert upgrades.swap_engine(s) == "local_swap"                 # unless the laptop test is ticked
-    s.local_swap_test = False
-    s.look_mode = "full"
-    assert upgrades.swap_engine(s) == "cloud_swap"                 # Full Look not tested yet
-    upgrades.save_test(s, upgrades.EngineTest("full_look", False, 3, "Too slow"))
-    assert upgrades.swap_engine(s) == "cloud_swap"                 # failed test
+    s.extra = {}
+    assert upgrades.swap_engine(s) is None                         # key, but not tested yet
+    upgrades.save_test(s, upgrades.EngineTest("full_look", False, 3, "too slow"))
+    assert upgrades.swap_engine(s) is None                         # failed test
     upgrades.save_test(s, upgrades.EngineTest("full_look", True, 25, "ok"))
     assert upgrades.swap_engine(s) == "full_look"
-    s.look_mode = "swap"
-    assert upgrades.swap_engine(s) == "cloud_swap"
-
-
-def test_request_link():
-    url = upgrades.request_link("0814 468 8722", hw(16, ["Intel UHD"]))
-    assert url.startswith("https://wa.me/2348144688722?text=")
-    text = urllib.parse.unquote(url)
-    assert "cloud Face Swap access code" in text and "Test CPU" in text
 
 
 # ---------- safety net during a call: the real face is never shown ----------

@@ -1,7 +1,7 @@
 """Full Look: the reference photo takes over your whole look - face, hair, head and body - live.
 
-It sends your webcam to a rented live "whole look" model (Decart's Lucy - through fal.ai or Decart
-directly) with your photo as the character reference. The servers redraw every picture: the result is
+It sends your webcam to a rented live "whole look" model (Xmax X2.2, or Decart's Lucy) with your photo
+as the character reference. The servers redraw every picture: the result is
 the person in the photo doing your movements. You pay per second from your own account (API key).
 
 Network part: Decart's own (MIT-licensed) connector, kept in mirrorcall/_vendor/decart, over LiveKit
@@ -17,7 +17,6 @@ import re
 import threading
 import time
 from dataclasses import dataclass
-from datetime import date
 from pathlib import Path
 from typing import Callable, Dict, Optional, Tuple
 
@@ -35,7 +34,7 @@ SEND_W, SEND_H = 1280, 720            # what Decart expects (16:9)
 CONNECT_WAIT_S = 40
 STALL_S = 6
 KEY_FILE = "decart_key.txt"            # older versions
-STORE_FILE = "full_look.json"           # {"platform": "fal", "keys": {...}, "models": {"fal": "...", ...}}
+STORE_FILE = "full_look.json"           # {"platform": "xmax", "keys": {...}, "models": {"xmax": "...", ...}}
 
 
 # ---------- platforms (plug-ins) ----------
@@ -63,47 +62,25 @@ class Platform:
         return self.title.split(" (")[0]
 
 
-# Models a platform has said it will remove: hidden from that date on (a saved choice falls back to the
-# platform's default). fal's page for decart/lucy-2-6/realtime: "This model will be removed on
-# December 27, 2026." fal's changelog lists Decart, Lucy 2.5 and Lucy 2.6 as stopping on Dec 27, 2026 at
-# 00:00 PT (08:00 UTC), and gives no reason. Decart's own platform keeps them (Decart (direct) below).
-FAL_LUCY_ENDS = date(2026, 12, 27)
-RETIRES = {"decart/lucy-2-6": FAL_LUCY_ENDS, "decart/lucy-2-5": FAL_LUCY_ENDS}
-
-
-def _offered(models, today: Optional[date] = None):
-    today = today or date.today()
-    return tuple((m, n) for m, n in models if m not in RETIRES or today < RETIRES[m])
-
-
 PLATFORMS: Dict[str, Platform] = {
-    "fal": Platform("fal", "fal.ai", "https://fal.ai/dashboard/keys",
-                    "about $0.02 per second (fal.ai price)", lambda: _fal_backend(),
-                    _offered((("decart/lucy-2-5", "Lucy 2.5 (fal stops it on Dec 27, 2026)"),
-                              ("decart/lucy-2-6", "Lucy 2.6 (fal stops it on Dec 27, 2026)")))),
-    "decart": Platform("decart", "Decart (direct)", "https://platform.decart.ai",
-                       "about $0.02 per second (Decart price)", lambda: DecartBackend,
-                       (("lucy-2.6", "Lucy 2.6 (newest)"), ("lucy-latest", "Lucy - always the latest"),
-                        ("lucy-2.5", "Lucy 2.5"), ("lucy-2.1", "Lucy 2.1 (older)"))),
     # Xmax: no Python kit, so its official Web SDK runs in a hidden Edge/Chrome (engines/xmax.py).
     # Prices from Xmax's Dec 18, 2026 launch: X2.2 about $6/hour (1 credit a second), Flash about $3/hour.
     "xmax": Platform("xmax", "Xmax", "https://platform.xmax.ai",
-                     "about $3 an hour (Flash) or $6 an hour (X2.2), Xmax price; new accounts get 600 "
-                     "free credits", lambda: _xmax_backend(),
+                     "$6 an hour (X2.2) or $3 (Flash). 10 free minutes for new accounts",
+                     lambda: _xmax_backend(),
                      (("x2.2", "X2.2 (sharper, up to 1080p)"), ("x2.2-flash", "X2.2 Flash (720p, half the price)"))),
+    "decart": Platform("decart", "Decart", "https://platform.decart.ai",
+                       "about $72 an hour", lambda: DecartBackend,
+                       (("lucy-2.6", "Lucy 2.6 (newest)"), ("lucy-latest", "Lucy - always the latest"),
+                        ("lucy-2.5", "Lucy 2.5"), ("lucy-2.1", "Lucy 2.1 (older)"))),
 }
-DEFAULT_PLATFORM = "fal" if PLATFORMS["fal"].models else "decart"   # fal: no Lucy after Dec 27, 2026
+DEFAULT_PLATFORM = "xmax"
 _MODEL_OK = re.compile(r"^[a-z0-9][a-z0-9./-]{1,79}$")
 
 
 def _xmax_backend():
     from .xmax import XmaxBackend
     return XmaxBackend
-
-
-def _fal_backend():
-    from .fal_lucy import FalLucyBackend
-    return FalLucyBackend
 
 
 # ---------- the user's API keys (kept on this computer only) ----------
@@ -393,23 +370,14 @@ class FullLookEngine(TwinEngine):
         try:
             import livekit.rtc  # noqa: F401
         except Exception:
-            return "Full Look needs the livekit package (run install.bat again)."
+            return "A part of MirrorCall is missing. Install MirrorCall again."
         plat = current_platform()
-        if not PLATFORMS[plat].models:
-            return (f"{PLATFORMS[plat].short} stopped offering Decart's Lucy on Dec 27, 2026. Choose "
-                    "Decart (direct) on the Upgrades page.")
         if plat == "xmax":
             from .xmax import find_browser
             if not find_browser():
-                return "Full Look (Xmax) needs Microsoft Edge or Google Chrome on this computer."
-        if plat == "fal":
-            try:
-                import aiortc  # noqa: F401
-                import fal_client  # noqa: F401
-            except Exception:
-                return "Full Look (fal.ai) needs the aiortc and fal-client packages (run install.bat again)."
+                return "Xmax needs Microsoft Edge or Google Chrome on this computer."
         if not load_key(platform=plat):
-            return "Add your API key on the Upgrades page to use Full Look."
+            return "Add your API key on the Full Look page."
         return None
 
     def __init__(self, key: Optional[str] = None,
@@ -455,8 +423,7 @@ class FullLookEngine(TwinEngine):
     # --- engine interface ---
     def load_reference(self, rgb, landmarks) -> None:
         if not self.key:
-            raise EngineUnavailable(f"Add your {PLATFORMS[self.platform].short} API key on the "
-                                    "Upgrades page to use Full Look.")
+            raise EngineUnavailable(f"Add your {PLATFORMS[self.platform].short} API key on the Full Look page.")
         ref = reference_jpeg(rgb, landmarks)
         self.backend = self._factory(self.key, ref, self._on_frame, self._on_tick, self._on_state, self._on_error,
                                      model=self.model)

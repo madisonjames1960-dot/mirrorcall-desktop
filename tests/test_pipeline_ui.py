@@ -116,8 +116,8 @@ def test_pipeline_memory_is_stable(face, tint):
 
 
 def test_no_look_set_up_never_shows_the_real_face(face):
-    """Without an access code, Face Swap can't connect: the pipeline holds a 'Connecting' picture."""
-    p = _run(face, 2.5, engine="cloud_swap")
+    """Without a Full Look key, nothing can connect: the pipeline holds a 'Connecting' picture."""
+    p = _run(face, 2.5, engine="full_look")
     out, cam, _ = p.latest()
     s = p.stats
     p.stop()

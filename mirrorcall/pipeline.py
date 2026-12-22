@@ -1,4 +1,4 @@
-"""The live video pipeline: camera -> face tracking -> Face Swap / Full Look -> your background -> sync -> outputs.
+"""The live video pipeline: camera -> face tracking -> Full Look -> your background -> sync -> outputs.
 
 Runs in its own thread. The UI only reads the latest frames and stats, so the app stays responsive.
 """
@@ -96,7 +96,7 @@ class FrameSource:
 
 class Pipeline:
     def __init__(self, config: PipelineConfig, reference_rgb: np.ndarray, reference_landmarks: np.ndarray,
-                 engine_name: str = "cloud_swap", source_factory: Optional[Callable[[], object]] = None):
+                 engine_name: str = "full_look", source_factory: Optional[Callable[[], object]] = None):
         self.cfg = config
         self._ref = reference_rgb
         self._ref_lm = reference_landmarks
@@ -173,7 +173,7 @@ class Pipeline:
         except Exception as e:
             # never show the real face: hold a "Connecting" picture and keep trying in the background
             log.warning("%s could not start: %s", self._engine_name, e)
-            return self._hold(self._engine_name, f"Face Swap could not connect yet - retrying. ({e})",
+            return self._hold(self._engine_name, f"Full Look could not connect yet - retrying. ({e})",
                               "Connecting to Face Swap...")
         self.stats.engine = self._engine_name
         return eng
@@ -334,7 +334,7 @@ class Pipeline:
                 self._stop.wait(spare)
 
     # ----- hold + reconnect: the real face is never shown -----
-    def _hold(self, failed: str, notice: str, text: str = "Reconnecting Face Swap..."):
+    def _hold(self, failed: str, notice: str, text: str = "Reconnecting..."):
         """Show the last swapped picture (dimmed) with a message, and reconnect in the background."""
         self._held = failed
         self._engine_name = "hold"
@@ -345,7 +345,7 @@ class Pipeline:
             notice = notice.replace("Face Swap", "Full Look")
             self.stats.notice = notice
         eng = HoldEngine(self._last_good, text)
-        threading.Thread(target=self._reconnect, args=(failed,), daemon=True, name="face-swap-reconnect").start()
+        threading.Thread(target=self._reconnect, args=(failed,), daemon=True, name="full-look-reconnect").start()
         return eng
 
     def _reconnect(self, name: str) -> None:
@@ -383,33 +383,11 @@ class Pipeline:
         self._setup_body()
 
     def _setup_body(self) -> None:
-        c = self.cfg
-        if self._body is not None or not getattr(self._engine, "real_scene", False) or self._engine_name == "hold":
-            return
-        if not getattr(self._engine, "style_body", True):      # Full Look redraws the whole person itself
-            return
-        if not getattr(c, "skin_match", False):
-            return
-        from . import body
-        ref = (self._ref, self._ref_lm)
-        self._body = body.BodyWorker(lambda: body.BodyStyler(skin_match=True, reference=ref))
+        """Nothing to do: Full Look redraws the whole person itself (Face Swap's skin match was removed)."""
+        return
 
     def _style_body(self, twin, rgb, lm):
-        """Skin match on the Face Swap picture (in its own thread; uses the newest result)."""
-        if self._body is None or self._engine_name == "hold":
-            return twin
-        if twin is not self._body_in:
-            self._body_in = twin
-            flm = None
-            if lm is not None:
-                k = twin.shape[1] / rgb.shape[1]
-                flm = lm.copy()
-                flm[:, :2] *= k
-            self._body.submit(twin, flm, rgb, lm, learn=(self._nframe % 15 == 0))
-        out = self._body.result()
-        if self._body.error:
-            self.stats.notice = self._body.error
-        return out if out is not None else twin
+        return twin
 
     def _put_background(self, twin):
         """Your background picture behind you (on this laptop, both looks). Done once per new picture."""
@@ -433,6 +411,6 @@ class Pipeline:
                 old.close()
             except Exception:
                 pass
-        self._engine = self._hold(self._engine_name, "Face Swap connection lost - reconnecting. "
+        self._engine = self._hold(self._engine_name, "Full Look connection lost - reconnecting. "
                                   "Your real face is never shown.")
         return self._engine.render(lm, params)

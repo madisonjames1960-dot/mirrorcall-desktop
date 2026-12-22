@@ -1,17 +1,12 @@
-"""Setting up Face Swap and Full Look: real connection tests and which one a call uses.
+"""Setting up Full Look: the real connection test, and whether a call can use it.
 
-Rules that keep MirrorCall a finished product, never a half one:
-- An engine is only used in calls after a REAL test passed (same code path as a call).
-- Requests for a cloud access code go to the seller (WhatsApp) - a real, working action, not a dead button.
+Full Look is only used in calls after a REAL test passed (same code path as a call).
 """
 from __future__ import annotations
 
 import time
-import urllib.parse
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional
-
-from . import hardware
 
 
 # ---------- a real test of an engine ----------
@@ -21,7 +16,6 @@ class EngineTest:
     ok: bool
     fps: float = 0.0
     message: str = ""
-    switched_to_fast: bool = False          # Face Swap: High quality was too slow, Fast is used
     when: float = field(default_factory=time.time)
 
     def to_dict(self) -> dict:
@@ -34,6 +28,7 @@ def saved_tests(settings) -> Dict[str, dict]:
 
 
 FULL_PASS_FPS = 12
+FIRST_PICTURE_WAIT_S = 45      # a platform may take up to 30 s to start (Xmax: "30 seconds to confirm")
 
 
 def test_full_look(key: Optional[str] = None, seconds: float = 6.0, backend_factory=None,
@@ -63,7 +58,7 @@ def test_full_look(key: Optional[str] = None, seconds: float = 6.0, backend_fact
         t0 = time.perf_counter()
         first = None
         i = 0
-        while time.perf_counter() - t0 < seconds + 10:
+        while time.perf_counter() - t0 < (seconds + 10 if first else FIRST_PICTURE_WAIT_S):
             eng.feed_camera(frames[i % len(frames)], None)
             out = eng.render(None, p)
             if eng.stats["frames"] > 0:
@@ -117,105 +112,20 @@ def usable_engines(settings) -> List[str]:
     return out
 
 
-def swap_engine(settings) -> Optional[str]:
-    """Full Look when chosen and tested, else the cloud Face Swap when it passed its test, else the
-    laptop Face Swap, else None (not set up yet). The laptop wins when its tick box is on."""
-    usable = usable_engines(settings)
-    if getattr(settings, "look_mode", "swap") == "full" and "full_look" in usable:
-        return "full_look"
-    if "local_swap" in usable and getattr(settings, "local_swap_test", False):
-        return "local_swap"
-    if "cloud_swap" in usable:
-        return "cloud_swap"
-    if "local_swap" in usable:
-        return "local_swap"
+def full_look_problem(settings) -> Optional[str]:
+    """Why Full Look can't be used right now (plain words), or None when it is ready."""
+    from .engines.full_look import FullLookEngine
+    why = FullLookEngine.availability()
+    if why:
+        return why
+    t = saved_tests(settings).get(FullLookEngine.name)
+    if not t:
+        return "Not tested yet. On the Full Look page, press Save and test."
+    if not t.get("ok"):
+        return f"The last test did not pass: {t.get('message', '')}"
     return None
 
 
-# ---------- cloud access code request (a real, working action) ----------
-def request_link(contact: str, hw: hardware.HardwareInfo) -> str:
-    digits = "".join(ch for ch in (contact or "") if ch.isdigit())
-    if digits.startswith("0"):
-        digits = "234" + digits[1:]          # Nigerian local format -> international
-    text = (f"Hello, I'd like a MirrorCall cloud Face Swap access code.\n"
-            f"My computer: {hw.cpu}, {hw.ram_gb:g} GB RAM.")
-    return f"https://wa.me/{digits}?text={urllib.parse.quote(text)}"
-
-
-# ---------- cloud Face Swap: real connection test (same code path as a call) ----------
-SWAP_PASS_FPS = 12.0           # face swap sends whole pictures: a little lower is still smooth
-SWAP_MAX_DELAY_MS = 900.0
-
-
-def test_cloud_swap(code=None, seconds: float = 4.0, fps: int = 15, client_factory=None) -> EngineTest:
-    """Cloud Face Swap connection test with whole pictures. If High quality is too
-    slow on this server, it tries Fast quality and reports the switch (switched_to_fast)."""
-    from . import faceswap
-    from .engines.cloud_swap import CloudSwapEngine
-    opts = faceswap.user_options()
-
-    def run(o):
-        return _test_cloud(code, seconds, fps, client_factory, engine_cls=CloudSwapEngine,
-                           pass_fps=SWAP_PASS_FPS, max_delay=SWAP_MAX_DELAY_MS, engine_kwargs={"options": o})
-    r = run(opts)
-    if not r.ok and opts.get("high") and r.fps > 0:          # connected, but too slow at High quality
-        r2 = run({**opts, "high": False})
-        if r2.ok:
-            r2.switched_to_fast = True
-            r2.message = "High quality was too slow on this server, so Fast quality is used. " + r2.message
-            return r2
-    return r
-
-
-def test_cloud(code=None, seconds: float = 4.0) -> EngineTest:
-    return test_cloud_swap(code, seconds)
-
-
-def _test_cloud(code, seconds: float, fps: int, client_factory, engine_cls, pass_fps: float,
-                max_delay: float, engine_kwargs: Optional[dict] = None) -> EngineTest:
-    """Connect with the access code, animate the sample face for a few seconds, measure it."""
-    from .samples import driver_frames, sample_face
-    from . import tracking
-    from .engines import EngineParams, EngineUnavailable
-    name = engine_cls.name
-    try:
-        eng = engine_cls(code=code, client_factory=client_factory, **(engine_kwargs or {}))
-        img = sample_face()
-        ref = tracking.detect_once(img)
-        tracker = tracking.FaceTracker()
-        frames = list(driver_frames(img, 40))
-        lms = [tracker.process(f) for f in frames]
-        tracker.close()
-        pairs = [(f, l) for f, l in zip(frames, lms) if l is not None]
-        eng.load_reference(img, ref)             # connects and uploads the photo
-    except EngineUnavailable as e:
-        return EngineTest(name, False, 0.0, str(e))
-    except Exception as e:
-        return EngineTest(name, False, 0.0, f"Could not start: {e}")
-    try:
-        eng.set_neutral(pairs[0][1])
-        p = EngineParams()
-        t0 = time.perf_counter()
-        i = 0
-        while time.perf_counter() - t0 < seconds:
-            f, lm = pairs[i % len(pairs)]
-            eng.feed_camera(f, lm)
-            eng.render(lm, p)
-            i += 1
-            time.sleep(max(0.0, t0 + i / fps - time.perf_counter()))
-        time.sleep(0.5)
-        st = eng.stats
-        got = st.get("frames", 0) / seconds
-        delay = st.get("delay_ms", 0)
-        left = st.get("left_h")
-    except Exception as e:
-        eng.close()
-        return EngineTest(name, False, 0.0, f"Failed during the test: {e}")
-    eng.close()
-    hours = f" {left:g} hours left on your code." if isinstance(left, (int, float)) else ""
-    if got < pass_fps:
-        return EngineTest(name, False, got, f"Too slow from here: {got:.0f} frames/s (needs {pass_fps:.0f}). "
-                                            "Try a stronger internet connection.")
-    if delay > max_delay:
-        return EngineTest(name, False, got, f"Delay too high: {delay:.0f} ms. Try a stronger internet connection.")
-    return EngineTest(name, True, got, f"Works: {got:.0f} frames/s, {delay:.0f} ms delay.{hours}")
+def swap_engine(settings) -> Optional[str]:
+    """The look a call uses: Full Look once it passed its test, else None (not set up yet)."""
+    return "full_look" if "full_look" in usable_engines(settings) else None

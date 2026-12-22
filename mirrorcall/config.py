@@ -12,7 +12,9 @@ from .paths import config_file
 # settings of the removed Standard / Pro / Cloud Face twin: dropped when an older settings file is read
 OBSOLETE = {"engine", "engine_mode", "show_pro_upgrade", "cloud_mode", "face_swap_only", "expression_gain",
             "head_motion_gain", "max_head_turn", "animate_face", "quality", "match_room_light",
-            "cloud_enabled", "cloud_spend_limit_usd"}
+            "cloud_enabled", "cloud_spend_limit_usd",
+            # Face Swap settings (Face Swap was removed in 0.6.0: MirrorCall is Full Look only)
+            "upgrade_contact", "swap_high_quality", "swap_keep_mouth", "local_swap_test"}
 
 
 @dataclass
@@ -22,13 +24,9 @@ class Settings:
     mic_device: Optional[str] = None          # name; None = system default
     audio_out_device: Optional[str] = None    # e.g. "CABLE Input (VB-Audio Virtual Cable)"
 
-    # Face Swap / Full Look
-    upgrade_contact: str = "+2348144688722"   # WhatsApp for cloud access code requests
-    look_mode: str = "swap"                   # "swap" = Face Swap, "full" = Full Look (whole look)
-    skin_match: bool = True                   # Face Swap: neck, arms and hands match the reference photo's skin
-    swap_high_quality: bool = True            # Face Swap: sharper swap + face sharpener
-    swap_keep_mouth: bool = False             # Face Swap: show my real mouth (teeth, tongue)
-    local_swap_test: bool = False             # free, slow Face Swap preview on this laptop (no cloud)
+    # Full Look (the only look since 0.6.0)
+    look_mode: str = "full"                   # kept for older settings files; always "full" now
+    skin_match: bool = False                  # Face Swap skin colour (removed); Full Look redraws the whole person
     active_profile: Optional[str] = None
     smoothing: float = 0.5                    # face point smoothing: 0 (raw) .. 1 (very smooth)
 
@@ -74,7 +72,7 @@ class Settings:
         tests = s.extra.get("engine_tests")
         if isinstance(tests, dict):            # tests of removed engines mean nothing now
             s.extra["engine_tests"] = {k: v for k, v in tests.items()
-                                       if k in ("cloud_swap", "local_swap", "full_look")}
+                                       if k == "full_look"}
         return s.validated()
 
     def validated(self) -> "Settings":
@@ -83,8 +81,8 @@ class Settings:
         self.fps = int(clamp(int(self.fps), 5, 30))
         if (self.output_width, self.output_height) not in [(640, 360), (960, 540), (1280, 720)]:
             self.output_width, self.output_height = 1280, 720
-        if self.look_mode not in ("swap", "full"):
-            self.look_mode = "swap"
+        self.look_mode = "full"
+        self.skin_match = False
         from .compositor import clean_corner
         self.disclosure_corner = clean_corner(self.disclosure_corner)
         self.custom_background = bool(self.custom_background)

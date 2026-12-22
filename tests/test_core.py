@@ -226,14 +226,16 @@ def test_old_settings_from_earlier_versions_are_cleaned(tmp_path):
     p = tmp_path / "s.json"
     p.write_text(json.dumps({
         "fps": 24, "quality": "high", "face_swap_only": True, "cloud_mode": "face", "expression_gain": 1.2,
-        "match_room_light": True, "look_mode": "weird",
-        "engine_tests": {"liveportrait": {"ok": True}, "cloud_face": {"ok": True}, "cloud_swap": {"ok": True}}}))
+        "match_room_light": True, "look_mode": "weird", "swap_keep_mouth": True, "local_swap_test": True,
+        "engine_tests": {"liveportrait": {"ok": True}, "cloud_face": {"ok": True}, "cloud_swap": {"ok": True},
+                         "full_look": {"ok": True}}}))
     s = Settings.load(p)
-    assert s.fps == 24 and s.look_mode == "swap"
-    for old in ("quality", "face_swap_only", "cloud_mode", "expression_gain", "match_room_light"):
+    assert s.fps == 24 and s.look_mode == "full"
+    for old in ("quality", "face_swap_only", "cloud_mode", "expression_gain", "match_room_light",
+                "swap_keep_mouth", "local_swap_test"):
         assert not hasattr(s, old) and old not in s.extra, old
     from mirrorcall import upgrades
-    assert set(upgrades.saved_tests(s)) == {"cloud_swap"}
+    assert set(upgrades.saved_tests(s)) == {"full_look"}            # Face Swap was removed in 0.6.0
     s.save(p)
     assert "face_swap_only" not in json.loads(p.read_text())
 

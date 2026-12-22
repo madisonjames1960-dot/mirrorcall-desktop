@@ -113,11 +113,10 @@ class AppState:
         """Returns an error message, or None when started."""
         prof = self.active_profile()
         if prof is None:
-            return "Create or select a face in Twin Studio first."
+            return "Add your photo in Twin Studio first."
         engine = self.chosen_engine()
         if engine is None:
-            return ("Face Swap is not set up yet. Open Upgrades: download the free laptop files, "
-                    "add your cloud access code, or add your API key for Full Look.")
+            return "Full Look is not ready. " + (upgrades.full_look_problem(self.settings) or "")
         self.stop_session()
         s = self.settings
         cfg = PipelineConfig(camera_index=s.camera_index, fps=s.fps,

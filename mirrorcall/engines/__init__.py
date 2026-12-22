@@ -1,17 +1,13 @@
-"""Engine registry: Face Swap (cloud GPU or this laptop) and Full Look. The UI lists them with their availability."""
+"""Engine registry. Since 0.6.0 MirrorCall has one look: Full Look (Xmax or Decart)."""
 from __future__ import annotations
 
 from typing import Dict, Type
 
 from .base import EngineParams, EngineUnavailable, TwinEngine
-from .cloud_swap import CloudSwapEngine
-from .local_swap import LocalSwapEngine
 from .full_look import FullLookEngine
 
 
 ENGINES: Dict[str, Type[TwinEngine]] = {
-    CloudSwapEngine.name: CloudSwapEngine,
-    LocalSwapEngine.name: LocalSwapEngine,
     FullLookEngine.name: FullLookEngine,
 }
 

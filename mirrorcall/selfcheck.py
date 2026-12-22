@@ -43,21 +43,6 @@ def _check_face_tracking() -> str:
     return f"{len(lm)} face points found"
 
 
-def _check_body_tracking() -> str:
-    """Skin match needs MediaPipe Pose (body points + outline) inside the built app."""
-    from . import body
-    from .samples import sample_face
-
-    st = body.BodyStyler()
-    try:
-        st.process(sample_face())
-        if not st.found:
-            raise RuntimeError("No body found in the sample photo")
-    finally:
-        st.close()
-    return "body tracking works"
-
-
 def _check_background() -> str:
     """Your own background picture needs MediaPipe's selfie model inside the built app."""
     import numpy as np
@@ -101,26 +86,9 @@ def _check_full_look_parts() -> str:
         src.capture_frame(rtc.VideoFrame(1280, 720, rtc.VideoBufferType.RGBA, img.tobytes()))
     asyncio.run(make())
 
-    # fal.ai plug-in: WebRTC (aiortc) can make an offer with a video track, and frames convert
-    import av
-    import fal_client  # noqa: F401
-    from aiortc import RTCPeerConnection
-
-    from .engines.fal_lucy import _CameraTrack
-
-    async def offer() -> int:
-        pc = RTCPeerConnection()
-        pc.addTrack(_CameraTrack())
-        o = await pc.createOffer()
-        await pc.setLocalDescription(o)
-        n = len(pc.localDescription.sdp)
-        await pc.close()
-        return n
-    n = asyncio.run(offer())
-    av.VideoFrame.from_ndarray(np.zeros((72, 128, 3), np.uint8), format="rgb24").to_ndarray(format="rgb24")
     from .engines.full_look import PLATFORMS
     names = ", ".join(models.realtime(m).name for m, _ in PLATFORMS["decart"].models)
-    return f"livekit video ok, Decart models {names}, fal WebRTC offer ok ({n} bytes)"
+    return f"livekit video ok, Decart models {names}"
 
 
 def _check_window() -> str:
@@ -223,33 +191,6 @@ def _check_licence() -> str:
     return f"computer code {code}; seller key built in: {built_in}"
 
 
-def _check_avatar_parts() -> str:
-    """AI avatar engines: the three adapters load, Anam's SDK is inside, tokens sign, keys encrypt."""
-    import asyncio
-
-    import anam  # noqa: F401
-    from aiortc import RTCPeerConnection
-
-    from .avatars import PROVIDERS
-    from .avatars.livekit_token import make_token
-    from .secure_store import SecureStore
-    from cryptography.fernet import Fernet
-
-    if set(PROVIDERS) != {"lemonslice", "anam", "did"}:
-        raise RuntimeError(f"Unexpected avatar engines: {sorted(PROVIDERS)}")
-    make_token("APIcheck", "c" * 32, "check", "room")
-    st = SecureStore(Fernet.generate_key())
-    assert st._f.decrypt(st._f.encrypt(b"k")) == b"k"
-
-    async def recv_offer() -> None:                      # D-ID: answer side of a WebRTC call
-        pc = RTCPeerConnection()
-        pc.addTransceiver("video", direction="recvonly")
-        await pc.setLocalDescription(await pc.createOffer())
-        await pc.close()
-    asyncio.run(recv_offer())
-    return "LemonSlice, Anam AI and D-ID adapters loaded; Anam SDK " + anam.__version__
-
-
 def run_xmax_link(browser: str, seconds: float = 20.0) -> str:
     """Full Look on Xmax, end to end on this PC with a stand-in for Xmax's SDK (no internet, no cost):
     MirrorCall -> hidden Edge/Chrome page -> SDK -> page -> MirrorCall. Returns what came back."""
@@ -309,10 +250,8 @@ CHECKS: list[tuple[str, Callable[[], str]]] = [
     ("imports", _check_imports),
     ("assets", _check_assets),
     ("face_tracking", _check_face_tracking),
-    ("body_tracking", _check_body_tracking),
     ("background", _check_background),
     ("full_look_parts", _check_full_look_parts),
-    ("avatar_parts", _check_avatar_parts),
     ("xmax_link", _check_xmax_link),
     ("window", _check_window),
     ("licence", _check_licence),
