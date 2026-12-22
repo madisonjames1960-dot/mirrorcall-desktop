@@ -1,5 +1,8 @@
 name: Diagnose hidden Edge
-on: workflow_dispatch
+on:
+  push:
+    branches: [fix-xmax-browser-start]
+    paths: [".github/workflows/diag-edge.yml", "tools/diag_edge.py"]
 permissions:
   contents: read
 jobs:
