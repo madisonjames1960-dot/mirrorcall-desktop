@@ -1,19 +1,25 @@
-# MirrorCall architecture (0.4.0)
+# MirrorCall architecture (0.5.0)
 
 MirrorCall is a Windows desktop app (Python 3.12, PySide6/Qt, packaged with PyInstaller and Inno Setup by
 the GitHub Actions build). It now has two kinds of engines.
 
-## 1. MirrorCall's own looks (webcam-driven) - unchanged
+## 1. MirrorCall's own looks (webcam-driven)
 
 | Name in the picker | In the code | What it does |
 |---|---|---|
 | Standard | Face Swap: `engines/cloud_swap.py` (cloud GPU), `engines/local_swap.py` (laptop CPU) | your real body and room, face from the photo |
-| Pro | Full Look: `engines/full_look.py` (Decart direct, via LiveKit) and `engines/fal_lucy.py` (fal.ai, until Dec 27, 2026) | the photo takes over your whole look |
+| Pro | Full Look: `engines/full_look.py` (Decart direct, via LiveKit) `engines/fal_lucy.py` (fal.ai, until Dec 27, 2026) and `engines/xmax.py` (Xmax X2.2, new in 0.5.0) | the photo takes over your whole look |
 
 These follow `engines/base.py::TwinEngine` (webcam picture in, picture out, every frame) and run in
 `pipeline.py`, which sends the result to OBS Virtual Camera. The older engines called "Standard" (CPU
 animation) and "Pro" (LivePortrait / NVIDIA) were removed in 0.2.0, and there is no NVIDIA or LivePortrait
 code any more. The picker shows Face Swap as Standard and Full Look as Pro. Set-up stays on the Upgrades page.
+
+Xmax (0.5.0) has no Python SDK, so `engines/xmax.py` runs Xmax's official Web SDK (`@xmaxai/web-sdk` 2.2.1,
+MIT, in `assets/xmax/sdk` with SHA-256 sums) on the page `assets/xmax/bridge.html` inside a hidden
+Edge/Chrome (throw-away profile). Pictures go both ways as JPEG over a WebSocket on 127.0.0.1 that needs
+a one-time secret. The page ends the Xmax session when the link closes or no pictures come for 15 s.
+`engines/xmax_fake.py` is a stand-in SDK for tests and the build self-check (`xmax_link`).
 
 ## 2. AI avatar engines (photo + voice or text) - new in 0.4.0
 
