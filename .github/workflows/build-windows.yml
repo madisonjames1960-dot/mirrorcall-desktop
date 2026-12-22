@@ -7,7 +7,8 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write   # publish the GitHub Release (main only) that MirrorCall's built-in updates read
+  actions: read     # fetch the 0.6.0 installer from its build, for the update test
 
 env:
   OBS_VERSION: "32.2.2"
@@ -16,7 +17,7 @@ env:
 jobs:
   build:
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     defaults:
       run:
         shell: pwsh
@@ -87,6 +88,84 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed" }
           Get-ChildItem Output | ForEach-Object { "{0}  {1:N0} MB" -f $_.Name, ($_.Length / 1MB) }
 
+      - name: Update test - MirrorCall 0.6.0 updates itself to this version and keeps your data
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # 1. Install the real 0.6.0 (from its release build) like a customer had it.
+          $arts = Invoke-RestMethod -Headers @{Authorization = "Bearer $env:GH_TOKEN"} "https://api.github.com/repos/${{ github.repository }}/actions/runs/51068609097/artifacts"
+          $a = $arts.artifacts | Where-Object name -eq "MirrorCall-Setup" | Select-Object -First 1
+          Invoke-WebRequest -Headers @{Authorization = "Bearer $env:GH_TOKEN"} $a.archive_download_url -OutFile old.zip
+          Expand-Archive old.zip -DestinationPath old -Force
+          $old = (Get-ChildItem old\MirrorCall-Setup-0.6.0.exe).FullName
+          $p = Start-Process $old -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/LOG=install-old.log" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "0.6.0 install failed" }
+          $reg = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{6E3B2C1A-7D44-4F2B-9C1E-5A8D0F3B7C21}_is1"
+          "Installed before: MirrorCall $((Get-ItemProperty $reg).DisplayVersion)"
+          if ((Get-ItemProperty $reg).DisplayVersion -ne "0.6.0") { throw "0.6.0 is not installed" }
+
+          # 2. Customer data: a twin, a saved Xmax key, settings, licence file.
+          python tools/seed_user_data.py data-before.json
+
+          # 3. A stand-in for GitHub Releases on this computer, offering this build.
+          $version = python -c "import mirrorcall; print(mirrorcall.__version__)"
+          $name = "MirrorCall-Setup-$version.exe"
+          New-Item rel -ItemType Directory -Force | Out-Null
+          Copy-Item "Output\$name" "rel\$name"
+          $hash = (Get-FileHash "rel\$name" -Algorithm SHA256).Hash.ToLower()
+          @{version = $version; file = $name; url = "http://127.0.0.1:8765/$name"; sha256 = $hash; size = (Get-Item "rel\$name").Length} |
+            ConvertTo-Json | Set-Content rel\update.json -Encoding utf8NoBOM
+          $srv = Start-Process python -ArgumentList "-m","http.server","8765","--bind","127.0.0.1","--directory","rel" -PassThru -WindowStyle Hidden
+          Start-Sleep 2
+
+          # 4. The new MirrorCall's own updater (acting as 0.6.0) finds, downloads, checks and installs it.
+          $env:MIRRORCALL_UPDATE_BASE = "http://127.0.0.1:8765/"
+          $env:MIRRORCALL_TEST_VERSION = "0.6.0"
+          $env:MIRRORCALL_TEST_RELAUNCH = "1"
+          $p = Start-Process "dist\MirrorCall\MirrorCall.exe" -ArgumentList "--update-now","update-result.json" -Wait -PassThru
+          Remove-Item Env:MIRRORCALL_UPDATE_BASE, Env:MIRRORCALL_TEST_VERSION, Env:MIRRORCALL_TEST_RELAUNCH
+          Get-Content update-result.json
+          $r = Get-Content update-result.json | ConvertFrom-Json
+          if ($p.ExitCode -ne 0 -or -not $r.ok -or -not $r.verified) { throw "Update failed" }
+
+          # 5. Proof: new version installed, MirrorCall reopened, every data file unchanged.
+          $now = (Get-ItemProperty $reg).DisplayVersion
+          "Installed after: MirrorCall $now"
+          if ($now -ne $version) { throw "Installed version is $now, not $version" }
+          $p = Start-Process "$env:ProgramFiles\MirrorCall\MirrorCall.exe" -ArgumentList "--version","installed-version.txt" -Wait -PassThru
+          $iv = (Get-Content installed-version.txt).Trim()
+          "Installed program says: $iv"
+          if ($iv -ne $version) { throw "Installed program is $iv" }
+          $reopened = $false
+          for ($i = 0; $i -lt 30 -and -not $reopened; $i++) { Start-Sleep 1; $reopened = [bool](Get-Process MirrorCall -ErrorAction SilentlyContinue) }
+          if (-not $reopened) { throw "MirrorCall did not reopen after the update" }
+          "MirrorCall reopened after the update"
+          Get-Process MirrorCall -ErrorAction SilentlyContinue | Stop-Process -Force
+          $before = Get-Content data-before.json | ConvertFrom-Json -AsHashtable
+          $root = "$env:APPDATA\MirrorCall"
+          $changed = @()
+          foreach ($k in $before.Keys) {
+            $f = Join-Path $root $k
+            if (-not (Test-Path $f)) { $changed += "missing $k"; continue }
+            if ((Get-FileHash $f -Algorithm SHA256).Hash.ToLower() -ne $before[$k]) { $changed += "changed $k" }
+          }
+          if ($changed) { $changed; throw "Customer data was not kept" }
+          "All $($before.Count) customer data files kept unchanged (twin, saved Xmax key, settings, licence)"
+
+          # 6. A swapped download is refused and nothing is installed.
+          Set-Content "rel\$name" "not the real installer" -NoNewline
+          $before2 = (Get-Item "$env:ProgramFiles\MirrorCall\MirrorCall.exe").LastWriteTimeUtc
+          $env:MIRRORCALL_UPDATE_BASE = "http://127.0.0.1:8765/"
+          $env:MIRRORCALL_TEST_VERSION = "0.6.0"
+          $p = Start-Process "dist\MirrorCall\MirrorCall.exe" -ArgumentList "--update-now","update-swapped.json" -Wait -PassThru
+          Remove-Item Env:MIRRORCALL_UPDATE_BASE, Env:MIRRORCALL_TEST_VERSION
+          Get-Content update-swapped.json
+          $r = Get-Content update-swapped.json | ConvertFrom-Json
+          if ($r.ok -or $r.result -notmatch "does not match the released one") { throw "A swapped download was not refused" }
+          if ((Get-Item "$env:ProgramFiles\MirrorCall\MirrorCall.exe").LastWriteTimeUtc -ne $before2) { throw "Something was installed" }
+          "A swapped download was refused; nothing installed"
+          Stop-Process -Id $srv.Id -Force
+
       - name: Install it like a customer would (silent) and test
         run: |
           $setup = (Get-ChildItem Output\MirrorCall-Setup-*.exe).FullName
@@ -103,6 +182,41 @@ jobs:
           $r = Get-Content selfcheck-installed.json | ConvertFrom-Json
           if ($p.ExitCode -ne 0 -or -not $r.ok) { throw "Installed self-check failed (exit $($p.ExitCode))" }
 
+      - name: Customer walk-through as a normal Windows user (not administrator)
+        run: |
+          $pw = "Mc-$(Get-Random)-Aa1!"
+          $sec = ConvertTo-SecureString $pw -AsPlainText -Force
+          New-LocalUser -Name mccustomer -Password $sec -PasswordNeverExpires | Out-Null
+          if ((Get-LocalGroupMember Administrators).Name -match "mccustomer") { throw "test user is an administrator" }
+          $cred = New-Object System.Management.Automation.PSCredential("mccustomer", $sec)
+          $out = "$env:PUBLIC\mc"
+          New-Item $out -ItemType Directory -Force | Out-Null
+          icacls $out /grant "mccustomer:(OI)(CI)F" | Out-Null
+          @"
+          @echo off
+          set MIRRORCALL_HOME=$out\home
+          set QT_QPA_PLATFORM=offscreen
+          start "" /wait "$env:ProgramFiles\MirrorCall\MirrorCall.exe" --uitest "$out\uitest-normal-user.json"
+          "@ | Set-Content "$out\walk.cmd" -Encoding ascii
+          Start-Process "$out\walk.cmd" -Credential $cred -LoadUserProfile -Wait -WorkingDirectory $out
+          Copy-Item "$out\uitest-normal-user.json" . -ErrorAction SilentlyContinue
+          if (-not (Test-Path uitest-normal-user.json)) { throw "The walk-through wrote no result" }
+          $r = Get-Content uitest-normal-user.json | ConvertFrom-Json
+          $r.steps | Format-List | Out-String -Width 400
+          if (-not $r.ok) { throw "Customer walk-through failed" }
+
+      - name: Customer walk-through when a company rule turns off Edge's hidden mode
+        run: |
+          New-Item HKLM:\SOFTWARE\Policies\Microsoft\Edge -Force | Out-Null
+          New-ItemProperty HKLM:\SOFTWARE\Policies\Microsoft\Edge -Name HeadlessModeEnabled -Value 0 -PropertyType DWord -Force | Out-Null
+          $env:MIRRORCALL_HOME = "$PWD\home-policy"
+          $env:QT_QPA_PLATFORM = "offscreen"
+          $p = Start-Process "$env:ProgramFiles\MirrorCall\MirrorCall.exe" -ArgumentList "--uitest","uitest-edge-rule.json" -Wait -PassThru
+          Remove-Item HKLM:\SOFTWARE\Policies\Microsoft\Edge -Recurse -Force
+          $r = Get-Content uitest-edge-rule.json | ConvertFrom-Json
+          $r.steps | Format-List | Out-String -Width 400
+          if (-not $r.ok) { throw "Walk-through with the Edge rule failed" }
+
       - name: Uninstall test
         run: |
           $u = "$env:ProgramFiles\MirrorCall\unins000.exe"
@@ -110,6 +224,23 @@ jobs:
           Start-Sleep -Seconds 3
           if (Test-Path "$env:ProgramFiles\MirrorCall\MirrorCall.exe") { throw "Uninstall left MirrorCall.exe behind" }
           "Uninstalled cleanly (exit $($p.ExitCode))"
+
+      - name: Publish the release that MirrorCall's built-in updates read (main only)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = python -c "import mirrorcall; print(mirrorcall.__version__)"
+          $name = "MirrorCall-Setup-$version.exe"
+          $hash = (Get-FileHash "Output\$name" -Algorithm SHA256).Hash.ToLower()
+          $url = "https://github.com/${{ github.repository }}/releases/download/v$version/$name"
+          @{version = $version; file = $name; url = $url; sha256 = $hash; size = (Get-Item "Output\$name").Length} |
+            ConvertTo-Json | Set-Content update.json -Encoding utf8NoBOM
+          Get-Content update.json
+          gh release view "v$version" 2>$null
+          if ($LASTEXITCODE -eq 0) { throw "Release v$version already exists. Raise the version number first." }
+          gh release create "v$version" "Output\$name" update.json --title "MirrorCall $version" --notes "MirrorCall $version. Installed copies update themselves from here." --target ${{ github.sha }}
+          if ($LASTEXITCODE -ne 0) { throw "Could not publish the release" }
 
       - name: Upload installer
         uses: actions/upload-artifact@v6
@@ -126,5 +257,8 @@ jobs:
           name: build-reports
           path: |
             selfcheck-*.json
-            install.log
+            install*.log
+            uitest-*.json
+            update-*.json
+            data-before.json
           retention-days: 14

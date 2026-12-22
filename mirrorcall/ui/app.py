@@ -13,6 +13,7 @@ from ..paths import log_file
 from .activate import LicenceWatcher, ensure_licence
 from .pages import DashboardPage, LivePage, SettingsPage, StudioPage
 from .state import AppState
+from .updatebar import UpdateBar
 from .upgradespage import UpgradesPage
 from .widgets import apply_theme, label
 
@@ -60,7 +61,15 @@ class MainWindow(QMainWindow):
         self.nav.currentRowChanged.connect(self.stack.setCurrentIndex)
         self.nav.setCurrentRow(0 if st.settings.active_profile else 1)
         h.addWidget(side)
-        h.addWidget(self.stack, 1)
+        right = QWidget()
+        rv = QVBoxLayout(right)
+        rv.setContentsMargins(0, 0, 0, 0)
+        rv.setSpacing(0)
+        self.update_bar = UpdateBar(st, self)
+        rv.addWidget(self.update_bar)
+        rv.addWidget(self.stack, 1)
+        h.addWidget(right, 1)
+        self.settings_page.attach_updates(self.update_bar)
         self.setCentralWidget(root)
 
     def changed(self):
@@ -96,6 +105,7 @@ def run() -> int:
         QMessageBox.information(w, APP_NAME, f"Your MirrorCall key ends on {lic.ends_text()} "
                                 f"({left} day{'s' if left != 1 else ''} left). Ask your seller for a new key.")
     watcher = LicenceWatcher(w)                       # lives as long as the window
+    w.update_bar.check_now_and_then()
 
     def stop(reason: str):
         QMessageBox.warning(w, APP_NAME, reason)

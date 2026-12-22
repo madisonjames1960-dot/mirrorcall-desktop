@@ -70,6 +70,10 @@ class UpgradesPage(QWidget):
         self.full_test_btn = QPushButton("Test again")
         self.full_test_btn.clicked.connect(self.run_full_test)
         trow.addWidget(self.full_test_btn)
+        self.log_btn = QPushButton("Open log")          # the details to send if the test fails
+        self.log_btn.clicked.connect(self.open_log)
+        self.log_btn.hide()
+        trow.addWidget(self.log_btn)
         trow.addStretch()
         l6.addLayout(trow)
         self.full_lbl = label("")
@@ -126,6 +130,8 @@ class UpgradesPage(QWidget):
                 self.full_lbl.setText(_c("Last test: " + test.get("message", ""), GOOD if test.get("ok") else WARN))
             else:
                 self.full_lbl.setText("Key saved. Press Test again.")
+        from ..engines.xmax import browser_log_file
+        self.log_btn.setVisible(bool(has_key and test and not test.get("ok") and browser_log_file().exists()))
         ok = "full_look" in upgrades.usable_engines(self.st.settings)
         running = self.st.pipeline is not None and self.st.session_running
         if ok:
@@ -183,13 +189,21 @@ class UpgradesPage(QWidget):
         self.refresh()
         self.on_change()
 
+    def open_log(self):
+        from PySide6.QtCore import QUrl
+        from PySide6.QtGui import QDesktopServices
+        from ..engines.xmax import browser_log_file
+        f = browser_log_file()
+        if f.exists():
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(f)))
+
     def run_full_test(self):
         if self._full_testing is not None:
             return
         prof = self.st.active_profile()
         ref = (prof[1], prof[2]) if prof is not None else None      # your chosen photo (else a sample)
         self._full_result = None
-        self.full_lbl.setText("Testing... (up to 45 seconds)")
+        self.full_lbl.setText("Testing... (up to a minute)")
         self.full_test_btn.setEnabled(False)
         self.decart_save.setEnabled(False)
 

@@ -1,4 +1,4 @@
-# MirrorCall architecture (0.6.0)
+# MirrorCall architecture (0.6.1)
 
 MirrorCall is a Windows desktop app (Python 3.12, PySide6/Qt, packaged with PyInstaller and Inno Setup by
 the GitHub Actions build). Since 0.6.0 it has one look: **Full Look**. Face Swap (laptop and cloud GPU),
@@ -32,3 +32,23 @@ Adding a platform: one backend class (`start` / `send` / `close`, callbacks `on_
 
 `pipeline.py`: camera -> face tracking -> Full Look -> your background picture -> tag -> OBS Virtual
 Camera, with audio sync (`sync.py`, `audio.py`).
+
+## Built-in updates (0.6.1)
+`mirrorcall/updates.py` + `mirrorcall/ui/updatebar.py`. On start MirrorCall reads `update.json` from
+`https://github.com/madisonjames1960-dot/mirrorcall-desktop/releases/latest/download/` (HTTPS, GitHub hosts only).
+If it names a newer version, a bar across the top offers **Update now**: the installer is downloaded, its size
+and SHA-256 must match `update.json` exactly, then it runs (`/SILENT /relaunch=1`; it asks Windows for
+administrator rights itself) and MirrorCall closes; the installer opens it again. User data lives in
+`%APPDATA%\MirrorCall` and is never touched by the installer. The build machine publishes the release
+(installer + update.json) on every push to `main`, after all tests pass. The build also proves the update
+path: it installs the real 0.6.0, adds customer data, lets the new updater install the new version, and
+checks the version, the reopen and that every data file is unchanged; a swapped download must be refused.
+
+## Opening the hidden browser (0.6.1)
+`engines/xmax.py` tries, in order: hidden (`--headless=new`), hidden older mode without graphics card,
+then Chrome the same ways, then a minimised window parked off the screen (for PCs where a company rule,
+Edge policy `HeadlessModeEnabled=0`, turns hidden mode off: on such a PC Edge stops at once with
+"Headless mode is disallowed by the system admin", which 0.6.0 reported as "closed straight away").
+If the first browser process hands over to a second one (Edge can do this), MirrorCall waits for the
+page instead of giving up, and closes every process with its throw-away profile afterwards. Each try
+is written to `%APPDATA%\MirrorCall\full-look-browser.log` (no keys), opened by **Open log**.

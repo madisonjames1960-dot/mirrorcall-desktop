@@ -10,6 +10,7 @@ import os
 import base64
 import json
 import threading
+import sys
 import time
 from pathlib import Path
 
@@ -332,12 +333,83 @@ def test_real_browser_ends_the_session_when_pictures_stop(tmp_path):
 
 @needs_browser
 def test_real_browser_is_gone_after_close(tmp_path):
+    from mirrorcall.engines.xmax import _procs_with
     b, _ = _real("xmax-test-key-123", tmp_path)
     b.start(40)
     profile = b._profile
+    marker = Path(profile).name
+    assert _procs_with(marker)                                         # the hidden browser is running
     b.close()
-    assert b._proc.poll() is not None
+    assert b._proc is None
+    assert _until(lambda: not _procs_with(marker), 10)                 # every browser process is gone
     assert _until(lambda: not Path(profile).exists(), 10)
+
+
+# ---------- PCs where the browser does not start the simple way ----------
+def _fake_browser(tmp_path, body: str) -> str:
+    """A stand-in browser program. On Windows a .cmd that runs Python, elsewhere a script."""
+    script = tmp_path / "fake_browser.py"
+    script.write_text("import os, subprocess, sys, time\nREAL = %r\nargs = sys.argv[1:]\n%s\n" % (BROWSER, body),
+                      encoding="utf-8")
+    if sys.platform == "win32":
+        cmd = tmp_path / "fake_browser.cmd"
+        cmd.write_text(f'@"{sys.executable}" "{script}" %*\r\n', encoding="utf-8")
+        return str(cmd)
+    sh = tmp_path / "fake_browser.sh"
+    sh.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{script}" "$@"\n', encoding="utf-8")
+    sh.chmod(0o755)
+    return str(sh)
+
+
+def _ladder(tmp_path, browser):
+    got = {"frames": [], "errors": []}
+    b = XmaxBackend("xmax-test-key-123", REF, got["frames"].append, lambda s: None, lambda s: None,
+                    got["errors"].append, sdk_dir=write_fake_sdk(tmp_path / "sdk"), browser=browser)
+    return b, got
+
+
+def test_browser_that_closes_at_once_gives_a_reason_and_a_log(tmp_path):
+    from mirrorcall.engines.xmax import browser_log_file
+    b, _ = _ladder(tmp_path, _fake_browser(tmp_path, "sys.exit(13)"))
+    with pytest.raises(EngineUnavailable, match="Open log"):
+        b.start(10)
+    assert len(b.attempts) == 3                                         # every way was tried
+    assert all("code 13" in a for a in b.attempts)
+    text = browser_log_file().read_text(encoding="utf-8")
+    assert "code 13" in text and "Browser found" in text
+    assert "xmax-test-key-123" not in text and b.token not in text      # no key or secret in the log
+
+
+@needs_browser
+def test_browser_that_hands_over_to_a_second_copy_still_works(tmp_path):
+    """Some PCs (Edge relaunching itself, for example run as administrator) start the real browser as a
+    second program and end the first one at once. 0.6.0 called that 'closed straight away'."""
+    from mirrorcall.engines.xmax import _procs_with
+    body = ("kw = {'start_new_session': True} if os.name != 'nt' else {'creationflags': 0x00000008}\n"
+            "subprocess.Popen([REAL] + args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, "
+            "stderr=subprocess.DEVNULL, **kw)\nsys.exit(0)")
+    b, got = _ladder(tmp_path, _fake_browser(tmp_path, body))
+    b.start(40)
+    assert "page opened" in b.attempts[0]
+    marker = Path(b._profile).name
+    img = np.zeros((720, 1280, 3), np.uint8)
+    for _ in range(60):
+        b.send(img)
+        time.sleep(1 / 30)
+    assert _until(lambda: got["frames"], 10)
+    b.close()
+    assert _until(lambda: not _procs_with(marker), 10)                 # the second copy is closed too
+
+
+@needs_browser
+def test_browser_that_refuses_hidden_mode_uses_the_next_way(tmp_path):
+    """A company rule (Edge policy HeadlessModeEnabled=0) or an old browser refuses the first way."""
+    body = ("if '--headless=new' in args: sys.exit(1)\n"
+            "os.execv(REAL, [REAL] + args) if os.name != 'nt' else sys.exit(subprocess.call([REAL] + args))")
+    b, got = _ladder(tmp_path, _fake_browser(tmp_path, body))
+    b.start(40)
+    assert "code 1" in b.attempts[0] and "page opened" in b.attempts[1]
+    b.close()
 
 
 # ---------- the real Xmax SDK in a real browser, against Xmax's real service (build machine only) ----------

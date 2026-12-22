@@ -427,8 +427,8 @@ class FullLookEngine(TwinEngine):
         ref = reference_jpeg(rgb, landmarks)
         self.backend = self._factory(self.key, ref, self._on_frame, self._on_tick, self._on_state, self._on_error,
                                      model=self.model)
-        self._t_start = time.time()
         self.backend.start(CONNECT_WAIT_S)
+        self._t_start = time.time()                 # counted from when the platform started (not the browser)
 
     def set_neutral(self, driver_landmarks) -> None:
         pass

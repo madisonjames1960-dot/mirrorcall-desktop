@@ -58,12 +58,19 @@ Name: "desktopicon"; Description: "Create a desktop shortcut"
 [Run]
 Filename: "{tmp}\obs-setup.exe"; Parameters: "/S"; StatusMsg: "Installing the MirrorCall camera (OBS Studio). This can take a minute..."; Flags: waituntilterminated; Check: NeedsObs
 Filename: "{app}\MirrorCall.exe"; Description: "Start MirrorCall"; Flags: nowait postinstall skipifsilent runasoriginaluser
+; After a one-click update from inside MirrorCall (/relaunch=1), open MirrorCall again.
+Filename: "{app}\MirrorCall.exe"; Flags: nowait runasoriginaluser; Check: RelaunchAfterUpdate
 
 [Code]
 function ObsInstalled(): Boolean;
 begin
   Result := RegKeyExists(HKLM64, 'SOFTWARE\OBS Studio')
     or FileExists(ExpandConstant('{commonpf64}\obs-studio\bin\64bit\obs64.exe'));
+end;
+
+function RelaunchAfterUpdate(): Boolean;
+begin
+  Result := WizardSilent() and (ExpandConstant('{param:relaunch|0}') = '1');
 end;
 
 function NeedsObs(): Boolean;

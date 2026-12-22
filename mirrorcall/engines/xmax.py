@@ -63,35 +63,128 @@ def _windows_candidates() -> List[Path]:
     return out
 
 
-def find_browser() -> Optional[str]:
-    """Microsoft Edge first (built into Windows 10/11), then Google Chrome. MIRRORCALL_BROWSER overrides."""
+def find_browsers() -> List[str]:
+    """Every usable browser, best first: Microsoft Edge (built into Windows 10/11), then Google Chrome.
+    MIRRORCALL_BROWSER overrides."""
     env = os.environ.get("MIRRORCALL_BROWSER", "").strip()
     if env:
-        return env if Path(env).exists() or shutil.which(env) else None
+        return [env] if Path(env).exists() or shutil.which(env) else []
+    out: List[str] = []
+
+    def add(p):
+        if p and str(p) not in out:
+            out.append(str(p))
     if sys.platform == "win32":
-        for p in _windows_candidates():
-            if p.exists():
-                return str(p)
+        edges = [p for p in _windows_candidates() if p.exists() and p.name == "msedge.exe"]
+        chromes = [p for p in _windows_candidates() if p.exists() and p.name == "chrome.exe"]
+        for p in edges + chromes:
+            add(p)
     for name in ("msedge", "microsoft-edge", "google-chrome", "google-chrome-stable", "chromium",
                  "chromium-browser", "chrome"):
-        p = shutil.which(name)
-        if p:
-            return p
+        add(shutil.which(name))
     if sys.platform == "darwin":
         for p in ("/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
                   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"):
             if Path(p).exists():
-                return p
-    return None
+                add(p)
+    return out
 
 
-def browser_flags(user_dir: str, url: str) -> List[str]:
-    return ["--headless=new", f"--user-data-dir={user_dir}", "--no-first-run", "--no-default-browser-check",
-            "--disable-extensions", "--disable-sync", "--disable-default-apps", "--mute-audio",
-            "--disable-background-networking", "--disable-component-update", "--no-pings",
-            "--autoplay-policy=no-user-gesture-required", "--disable-background-timer-throttling",
-            "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows",
-            "--window-size=1280,720", url]
+def find_browser() -> Optional[str]:
+    found = find_browsers()
+    return found[0] if found else None
+
+
+# How the page is opened. Some PCs refuse the first way (an old browser, a company rule, a graphics
+# driver), so MirrorCall tries the next one before giving up. The last way is a normal window parked
+# off the screen, for PCs where a company rule turns hidden mode off.
+LAUNCH_MODES = (
+    ("hidden", ["--headless=new"]),
+    ("hidden, older mode, no graphics card", ["--headless", "--disable-gpu"]),
+    ("window off the screen", ["--window-position=-2400,-2400", "--start-minimized"]),
+)
+PAGE_WAIT_S = 25.0      # how long one way may take to open the page
+GONE_WAIT_S = 3.0       # after the first browser process ends, how long to look for one it handed over to
+
+
+def browser_flags(user_dir: str, url: str, mode=("--headless=new",)) -> List[str]:
+    mode = list(mode)
+    tail = [f"--app={url}"] if "--window-position=-2400,-2400" in mode else [url]
+    return mode + [f"--user-data-dir={user_dir}", "--no-first-run", "--no-default-browser-check",
+                   "--disable-extensions", "--disable-sync", "--disable-default-apps", "--mute-audio",
+                   "--disable-background-networking", "--disable-component-update", "--no-pings",
+                   "--autoplay-policy=no-user-gesture-required", "--disable-background-timer-throttling",
+                   "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows",
+                   "--enable-logging=stderr", "--v=0", "--window-size=1280,720"] + tail
+
+
+# ---------- the log you can send ----------
+def browser_log_file() -> Path:
+    from ..paths import data_dir
+    return data_dir() / "full-look-browser.log"
+
+
+def browser_version(exe: str) -> str:
+    """Edge/Chrome keep their version as a folder next to the program (for example 131.0.2903.112)."""
+    try:
+        import re
+        vers = [d.name for d in Path(exe).parent.iterdir() if d.is_dir() and re.fullmatch(r"\d+(\.\d+){3}", d.name)]
+        return max(vers, key=lambda v: [int(x) for x in v.split(".")]) if vers else "unknown"
+    except OSError:
+        return "unknown"
+
+
+def _is_admin() -> str:
+    if sys.platform != "win32":
+        return "n/a"
+    try:
+        import ctypes
+        return "yes" if ctypes.windll.shell32.IsUserAnAdmin() else "no"
+    except Exception:
+        return "unknown"
+
+
+def _edge_policy() -> str:
+    """A company rule can turn Edge's hidden mode off (policy HeadlessModeEnabled)."""
+    if sys.platform != "win32":
+        return "n/a"
+    try:
+        import winreg
+        for hive in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
+            try:
+                with winreg.OpenKey(hive, r"SOFTWARE\Policies\Microsoft\Edge") as k:
+                    v, _ = winreg.QueryValueEx(k, "HeadlessModeEnabled")
+                    return f"HeadlessModeEnabled={v}"
+            except OSError:
+                continue
+        return "none set"
+    except Exception:
+        return "unknown"
+
+
+def _exit_words(code) -> str:
+    if code is None:
+        return "still running"
+    known = {0: "closed normally", 1: "general error", 21: "handed over to another copy of the browser",
+             -1073741819: "crashed", 3221225477: "crashed", -1073741515: "a file it needs is missing",
+             3221225781: "a file it needs is missing"}
+    return f"code {code} ({known.get(code, 'unknown')})"
+
+
+def _procs_with(marker: str) -> list:
+    """Browser processes started with our throw-away profile (also ones the first process handed over to)."""
+    try:
+        import psutil
+    except ImportError:
+        return []
+    out = []
+    for p in psutil.process_iter(["pid", "cmdline"]):
+        try:
+            if any(marker in (a or "") for a in (p.info.get("cmdline") or [])):
+                out.append(p)
+        except Exception:
+            continue
+    return out
 
 
 def sdk_ok(sdk_dir: Path = SDK_DIR) -> str:
@@ -138,8 +231,9 @@ class XmaxBackend:
 
     def __init__(self, api_key: str, ref_jpeg: bytes, on_frame, on_tick, on_state, on_error,
                  model: str = DEFAULT_MODEL, sdk_dir: Optional[Path] = None, browser: Optional[str] = None,
-                 launch: bool = True, no_input_stop_s: float = 15.0):
+                 launch: bool = True, no_input_stop_s: float = 15.0, modes=LAUNCH_MODES):
         self.api_key, self.ref = api_key, ref_jpeg
+        self.modes = modes                      # the ways to open the page, tried in order
         self.model = model or DEFAULT_MODEL
         self.on_frame, self.on_tick, self.on_state, self.on_error = on_frame, on_tick, on_state, on_error
         self.sdk_dir = Path(sdk_dir) if sdk_dir else SDK_DIR
@@ -154,6 +248,8 @@ class XmaxBackend:
         self._ws = None
         self._proc: Optional[subprocess.Popen] = None
         self._profile: Optional[str] = None
+        self._notes: List[str] = []
+        self.attempts: List[str] = []           # one line per way tried (for tests and the log)
         self._listening = threading.Event()
         self._started = threading.Event()
         self._closed = threading.Event()
@@ -173,45 +269,171 @@ class XmaxBackend:
         return f"http://127.0.0.1:{self.port}/bridge.html#{self.token}"
 
     def start(self, timeout: float) -> None:
+        self._note(f"MirrorCall Full Look (Xmax) test, {time.strftime('%Y-%m-%d %H:%M:%S')}")
         self._thread = threading.Thread(target=self._run, daemon=True, name="full-look-xmax")
         self._thread.start()
         if not self._listening.wait(10):
             self._fail_start("Full Look (Xmax) could not open its private link on this computer.")
+        if self.connect_error:
+            self._fail_start(self.connect_error)
         if self.launch:
             try:
-                self._launch_browser()
+                self._open_page()
             except EngineUnavailable as e:
                 self._fail_start(str(e))
         t_end = time.time() + timeout
         while time.time() < t_end and not self._started.is_set() and not self.connect_error:
-            if self._proc is not None and self._proc.poll() is not None and self._ws is None:
-                self.connect_error = "The hidden browser for Full Look (Xmax) closed straight away."
-                break
             time.sleep(0.05)
         if not self._started.is_set() and not self.connect_error:
             self.connect_error = "Xmax did not answer in time. Check your internet and try again."
         if self.connect_error:
+            self._note(f"Result: {self.connect_error}")
             self._fail_start(self.connect_error)
+        self._note("Result: Xmax started.")
+        self._write_log()
 
     def _fail_start(self, msg: str):
         self.connect_error = msg
         self.close()
         raise EngineUnavailable(msg)
 
-    def _launch_browser(self) -> None:
-        exe = self.browser or find_browser()
-        if not exe:
+    # --- opening the page in a browser ---
+    def _note(self, text: str) -> None:
+        text = text.replace(self.token, "***") if self.token else text
+        if self.api_key:
+            text = text.replace(self.api_key, "***")
+        self._notes.append(text)
+        log.info("full look browser: %s", text)
+
+    def _write_log(self) -> None:
+        try:
+            browser_log_file().write_text("\n".join(self._notes) + "\n", encoding="utf-8")
+        except OSError:
+            pass
+
+    def _profiles_root(self) -> Path:
+        from ..paths import data_dir
+        root = data_dir() / "xmax-browser"
+        root.mkdir(parents=True, exist_ok=True)
+        for old in root.iterdir():                      # left behind by a crash more than a day ago
+            try:
+                if old.is_dir() and time.time() - old.stat().st_mtime > 86400:
+                    shutil.rmtree(old, ignore_errors=True)
+            except OSError:
+                pass
+        return root
+
+    def _open_page(self) -> None:
+        browsers = [self.browser] if self.browser else find_browsers()
+        if not browsers:
+            self._note("No Microsoft Edge or Google Chrome found.")
+            self._write_log()
             raise EngineUnavailable("Full Look (Xmax) needs Microsoft Edge or Google Chrome on this computer.")
-        self._profile = tempfile.mkdtemp(prefix="mirrorcall-xmax-")
+        import platform
+        self._note(f"Windows: {platform.platform()} | admin: {_is_admin()} | Edge rules: {_edge_policy()}")
+        for b in browsers:
+            self._note(f"Browser found: {b} (version {browser_version(b)})")
+        hidden = [m for m in self.modes if "--window-position=-2400,-2400" not in m[1]]
+        shown = [m for m in self.modes if m not in hidden]
+        plan = [(b, m) for b in browsers for m in hidden] + [(browsers[0], m) for m in shown]
+        for exe, (name, flags) in plan:
+            if self._try_browser(exe, name, flags):
+                return
+        self._write_log()
+        raise EngineUnavailable("The hidden browser for Full Look (Xmax) would not open on this computer. "
+                                "Press Open log and send me the file.")
+
+    def _try_browser(self, exe: str, name: str, flags) -> bool:
+        """Opens the page one way. True once the page has joined the private link."""
+        root = self._profiles_root()
+        self._profile = tempfile.mkdtemp(prefix="mirrorcall-xmax-", dir=str(root))
+        marker = Path(self._profile).name
+        err_path = root / f"{marker}.txt"
         kw = {}
         if sys.platform == "win32":
             kw["creationflags"] = 0x08000000          # CREATE_NO_WINDOW
+        line = f"Try: {Path(exe).name}, {name}"
+        t0 = time.time()
         try:
-            self._proc = subprocess.Popen([exe] + browser_flags(self._profile, self.url),
-                                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                          stderr=subprocess.DEVNULL, **kw)
+            with open(err_path, "wb") as err:
+                self._proc = subprocess.Popen([exe] + browser_flags(self._profile, self.url, flags),
+                                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                              stderr=err, **kw)
         except OSError as e:
-            raise EngineUnavailable(f"Could not start the hidden browser for Full Look (Xmax): {e}")
+            self.attempts.append(f"{line}: could not start ({e})")
+            self._note(self.attempts[-1])
+            self._cleanup_browser(err_path)
+            return False
+        gone_since = None
+        handed = False
+        while time.time() - t0 < PAGE_WAIT_S:
+            if self._ws is not None or self.connect_error:
+                self.attempts.append(f"{line}: page opened after {time.time() - t0:.1f} s")
+                self._note(self.attempts[-1])
+                if handed:
+                    self._note("(the first browser process handed over to another one; that is fine)")
+                self._note_err(err_path, only_errors=True)
+                return True
+            if self._proc.poll() is not None:
+                others = [p for p in _procs_with(marker) if p.pid != self._proc.pid]
+                if others:
+                    handed, gone_since = True, None
+                else:
+                    gone_since = gone_since or time.time()
+                    if time.time() - gone_since > GONE_WAIT_S:
+                        break
+            time.sleep(0.1)
+        code = self._proc.poll()
+        why = (f"browser stopped after {time.time() - t0:.1f} s, {_exit_words(code)}" if code is not None
+               else f"browser running but the page did not open in {PAGE_WAIT_S:.0f} s")
+        self.attempts.append(f"{line}: {why}")
+        self._note(self.attempts[-1])
+        self._note_err(err_path)
+        self._cleanup_browser(err_path)
+        return False
+
+    def _note_err(self, err_path: Path, only_errors: bool = False) -> None:
+        try:
+            text = err_path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return
+        lines = [ln for ln in text.splitlines() if ln.strip()]
+        if only_errors:
+            lines = [ln for ln in lines if ":ERROR:" in ln or "FATAL" in ln or "CONSOLE" in ln]
+        for ln in lines[-40:]:
+            self._note("  browser says: " + ln[:400])
+
+    def _cleanup_browser(self, err_path: Optional[Path] = None) -> None:
+        p = self._proc
+        marker = Path(self._profile).name if self._profile else None
+        if p is not None and p.poll() is None:
+            p.terminate()
+            try:
+                p.wait(5)
+            except subprocess.TimeoutExpired:
+                p.kill()
+        if marker:
+            procs = _procs_with(marker)
+            for q in procs:
+                try:
+                    q.kill()
+                except Exception:
+                    pass
+            if procs:
+                try:
+                    import psutil
+                    psutil.wait_procs(procs, timeout=5)
+                except Exception:
+                    pass
+        self._proc = None
+        if self._profile:
+            shutil.rmtree(self._profile, ignore_errors=True)
+            self._profile = None
+        if err_path is not None:
+            try:
+                err_path.unlink()
+            except OSError:
+                pass
 
     def _run(self) -> None:
         self.loop = asyncio.new_event_loop()
@@ -314,6 +536,7 @@ class XmaxBackend:
             except (TypeError, ValueError):
                 pass
         elif t == "error":
+            self._note(f"page error: {m.get('code', '')} {str(m.get('message', ''))[:300]}")
             text = friendly(str(m.get("code", "")), str(m.get("message", "")), m.get("apiCode", ""))
             if not self._started.is_set():
                 self.connect_error = text
@@ -322,7 +545,7 @@ class XmaxBackend:
         elif t == "stopped":
             self._stopped.set()
         elif t == "log":
-            log.info("xmax page: %s", m.get("text"))
+            self._note(f"page: {m.get('text')}")
 
     def _got_picture(self, data: bytes) -> None:
         img = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
@@ -397,12 +620,11 @@ class XmaxBackend:
                 pass
         if self._thread is not None:
             self._thread.join(timeout=5)
-        p = self._proc
-        if p is not None and p.poll() is None:
-            p.terminate()
-            try:
-                p.wait(5)
-            except subprocess.TimeoutExpired:
-                p.kill()
+        err = None
         if self._profile:
-            shutil.rmtree(self._profile, ignore_errors=True)
+            err = Path(self._profile).parent / f"{Path(self._profile).name}.txt"
+            if self.connect_error:
+                self._note_err(err)
+        self._cleanup_browser(err)
+        if self.launch and self._notes:
+            self._write_log()

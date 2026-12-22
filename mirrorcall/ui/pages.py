@@ -661,10 +661,20 @@ class SettingsPage(QWidget):
         g6 = QGroupBox("About")
         l6 = QVBoxLayout(g6)
         l6.addWidget(label(f"{APP_NAME} {__version__}. Open-source licences: see LICENSES.md.", "muted"))
+        urow = QHBoxLayout()
+        self.update_btn = QPushButton("Check for updates")
+        urow.addWidget(self.update_btn)
+        self.update_lbl = label("")
+        urow.addWidget(self.update_lbl, 1)
+        l6.addLayout(urow)
         lay.addWidget(g6)
         lay.addStretch()
         QVBoxLayout(self).addWidget(frame)
         self.layout().setContentsMargins(0, 0, 0, 0)
+
+    def attach_updates(self, bar) -> None:
+        self.update_btn.clicked.connect(lambda: bar.check(quiet=False))
+        bar.listeners.append(self.update_lbl.setText)
 
     def delay_changed(self, v):
         self.st.settings.extra_video_delay_ms = int(v)

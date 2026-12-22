@@ -21,6 +21,7 @@ a = Analysis(
         "scipy.signal",
         "sounddevice", "_sounddevice_data",
         "pydantic", "aiofiles", "websockets", "tenacity",       # Full Look (Decart)
+        "mirrorcall.updates", "mirrorcall.uitest", "mirrorcall.ui.updatebar",   # built-in updates + build test
         "mirrorcall.engines.xmax",                              # Full Look (Xmax, hidden Edge page)
     ] + collect_submodules("livekit") + collect_submodules("mirrorcall._vendor.decart"),
     excludes=["tkinter", "jax", "jaxlib", "PySide6.QtWebEngineCore",

@@ -10,6 +10,7 @@ STYLE = """
 * { font-family: 'Segoe UI', 'Inter', sans-serif; font-size: 10pt; color: #E6E8EE; }
 QMainWindow, QWidget#page { background: #0F1117; }
 QWidget#sidebar { background: #151823; }
+QWidget#updatebar { background: #1B2440; border-bottom: 1px solid #4F6BFF; }
 QListWidget#nav { background: transparent; border: none; outline: none; }
 QListWidget#nav::item { padding: 12px 18px; border-radius: 8px; margin: 2px 8px; color: #AEB4C2; }
 QListWidget#nav::item:selected { background: #2A3150; color: #FFFFFF; }
