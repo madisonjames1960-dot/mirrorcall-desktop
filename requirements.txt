@@ -20,3 +20,5 @@ aiortc==1.17.2  # Full Look via fal.ai (WebRTC video)
 av==19.1.0  # video frames for aiortc
 msgpack==1.2.4  # fal realtime messages
 httpx==0.29.0  # fal-client
+anam==0.17.0  # AI avatar engines: Anam's official Python SDK (MIT) - live sessions over aiortc
+python-dotenv==1.2.4  # needed by the anam package

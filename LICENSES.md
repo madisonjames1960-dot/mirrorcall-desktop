@@ -10,6 +10,8 @@
 | psutil | BSD | |
 | aiohttp (call server) | Apache 2.0 | |
 | cryptography | Apache 2.0 / BSD | |
+| anam (Anam AI Python SDK 0.17.0, AI avatar engines) | MIT | Talks to Anam's service with your own key |
+| python-dotenv (needed by anam) | BSD-3-Clause | |
 | OBS Studio 32.2.2 (official, unmodified installer, bundled in MirrorCall-Setup) | GPL-2.0 | Installed separately by MirrorCall-Setup only if missing. Source: see "OBS Studio source" below |
 | VB-CABLE (separate install) | Donationware | Free for personal use; check vb-audio.com for commercial terms |
 | Sample face `mirrorcall/assets/sample_face.jpg` | Public domain | NASA portrait of astronaut Eileen Collins (via scikit-image). Used only for tests and the connection tests. |

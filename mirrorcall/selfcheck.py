@@ -223,6 +223,33 @@ def _check_licence() -> str:
     return f"computer code {code}; seller key built in: {built_in}"
 
 
+def _check_avatar_parts() -> str:
+    """AI avatar engines: the three adapters load, Anam's SDK is inside, tokens sign, keys encrypt."""
+    import asyncio
+
+    import anam  # noqa: F401
+    from aiortc import RTCPeerConnection
+
+    from .avatars import PROVIDERS
+    from .avatars.livekit_token import make_token
+    from .secure_store import SecureStore
+    from cryptography.fernet import Fernet
+
+    if set(PROVIDERS) != {"lemonslice", "anam", "did"}:
+        raise RuntimeError(f"Unexpected avatar engines: {sorted(PROVIDERS)}")
+    make_token("APIcheck", "c" * 32, "check", "room")
+    st = SecureStore(Fernet.generate_key())
+    assert st._f.decrypt(st._f.encrypt(b"k")) == b"k"
+
+    async def recv_offer() -> None:                      # D-ID: answer side of a WebRTC call
+        pc = RTCPeerConnection()
+        pc.addTransceiver("video", direction="recvonly")
+        await pc.setLocalDescription(await pc.createOffer())
+        await pc.close()
+    asyncio.run(recv_offer())
+    return "LemonSlice, Anam AI and D-ID adapters loaded; Anam SDK " + anam.__version__
+
+
 CHECKS: list[tuple[str, Callable[[], str]]] = [
     ("imports", _check_imports),
     ("assets", _check_assets),
@@ -230,6 +257,7 @@ CHECKS: list[tuple[str, Callable[[], str]]] = [
     ("body_tracking", _check_body_tracking),
     ("background", _check_background),
     ("full_look_parts", _check_full_look_parts),
+    ("avatar_parts", _check_avatar_parts),
     ("window", _check_window),
     ("licence", _check_licence),
 ]

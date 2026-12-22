@@ -106,6 +106,24 @@ app stays the same. Each service has its own connection method, so each needs it
 MirrorCall shows the last picture with "Reconnecting" and reconnects by itself. Your real face is never
 shown.
 
+
+### AI Avatar Engines (LemonSlice, Anam AI, D-ID)
+A live, talking digital human made from one photo, driven by your microphone voice or by text you type
+(not by your webcam). Open **AI Avatar Engines**:
+- **Engines:** paste your own key for each provider, then **Save keys**, **Test connection** and
+  **Activate engine**. Keys are encrypted on this computer.
+- **Workspace:** choose a photo, then **Start session**. A consent box names the provider before the photo
+  is sent. Type and press **Say**, or turn the **Microphone** on. Press **Stop** to end billing.
+- **Provider tests:** run the same photo on each provider and compare.
+
+| Provider | Typed text | Your voice | Extra |
+|---|---|---|---|
+| LemonSlice | - | Yes | needs a free LiveKit Cloud project |
+| Anam AI | Yes | Yes (one mode per session) | free plan includes the API |
+| D-ID | Yes | - | face only (photo "talk" agent) |
+
+Details: docs/PROVIDER_INTEGRATION.md, docs/API_CONFIGURATION.md, docs/PROVIDER_TESTING.md, docs/ARCHITECTURE.md.
+
 ## 4. Privacy
 
 - Your photo and twin data are encrypted and locked to your Windows account (DPAPI), in

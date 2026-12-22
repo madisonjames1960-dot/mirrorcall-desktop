@@ -27,7 +27,8 @@ a = Analysis(
         "fal_client", "msgpack", "httpx", "httpx_sse", "asyncstdlib",          # Full Look via fal.ai
     ] + collect_submodules("livekit") + collect_submodules("mirrorcall._vendor.decart")
       + collect_submodules("aiortc") + collect_submodules("aioice") + collect_submodules("av")
-      + collect_submodules("pylibsrtp") + collect_submodules("pyee"),
+      + collect_submodules("pylibsrtp") + collect_submodules("pyee")
+      + collect_submodules("anam") + collect_submodules("mirrorcall.avatars") + ["dotenv"],   # AI avatar engines
     excludes=["tkinter", "jax", "jaxlib", "PySide6.QtWebEngineCore",
               "PySide6.QtWebEngineWidgets", "PySide6.Qt3DCore", "PySide6.QtQuick", "PySide6.QtQml"],
     noarchive=False,

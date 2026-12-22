@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (QApplication, QHBoxLayout, QListWidget, QMainWind
 from .. import APP_NAME, __version__, licence
 from ..paths import log_file
 from .activate import LicenceWatcher, ensure_licence
+from .avatarpage import AvatarEnginesPage
 from .pages import DashboardPage, LivePage, SettingsPage, StudioPage
 from .state import AppState
 from .upgradespage import UpgradesPage
@@ -52,8 +53,10 @@ class MainWindow(QMainWindow):
         self.live = LivePage(st, self.changed)
         self.settings_page = SettingsPage(st, self.changed)
         self.upgrades = UpgradesPage(st, self.changed)
+        self.avatars = AvatarEnginesPage(st, self.changed, open_upgrades=lambda: self.nav.setCurrentRow(3))
         for name, page in [("Dashboard", self.dashboard), ("Twin Studio", self.studio),
-                           ("Live Session", self.live), ("Upgrades", self.upgrades), ("Settings", self.settings_page)]:
+                           ("Live Session", self.live), ("Upgrades", self.upgrades),
+                           ("AI Avatar Engines", self.avatars), ("Settings", self.settings_page)]:
             self.nav.addItem(name)
             self.stack.addWidget(page)
         self.nav.currentRowChanged.connect(self.stack.setCurrentIndex)
@@ -66,9 +69,11 @@ class MainWindow(QMainWindow):
         self.dashboard.refresh()
         self.upgrades.refresh()
         self.studio.refresh_list()
+        self.avatars.refresh()
 
     def closeEvent(self, e):
         self.studio.shutdown()
+        self.avatars.shutdown()
         self.st.stop_session()
         self.st.settings.save()
         e.accept()

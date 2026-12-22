@@ -849,5 +849,16 @@ class SettingsPage(QWidget):
         bench = data_dir() / "benchmark.json"  # left by older versions
         if bench.exists():
             bench.unlink()
+        from ..avatars import PROVIDERS
+        from ..avatars.keys import AvatarState, wipe_all
+        from ..avatars.testing import results_path
+        state = AvatarState()
+        kept = [PROVIDERS[p].title for p in PROVIDERS if state.remote_ids(p)]
+        wipe_all()                                       # avatar engine keys, consents and choices
+        results_path().unlink(missing_ok=True)
         self.on_change()
-        QMessageBox.information(self, APP_NAME, f"Deleted {n} twin(s).")
+        msg = f"Deleted {n} twin(s)."
+        if kept:
+            msg += (" Avatars made at " + ", ".join(kept) + " are still kept there: delete them in your "
+                    "account on their website.")
+        QMessageBox.information(self, APP_NAME, msg)

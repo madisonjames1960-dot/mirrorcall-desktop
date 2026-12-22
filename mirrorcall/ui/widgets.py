@@ -30,6 +30,8 @@ QPushButton:disabled { color: #5D6476; background: #1A1E2B; }
 QPushButton#primary { background: #4F6BFF; border: none; color: white; font-weight: 600; }
 QPushButton#primary:hover { background: #6680FF; }
 QPushButton#danger { background: #4A1E26; border: 1px solid #7A2E3B; color: #FFB3BE; }
+QPushButton#primary:disabled, QPushButton#danger:disabled { background: #1A1E2B; border: 1px solid #252B3D;
+    color: #5D6476; }
 QComboBox, QLineEdit, QSpinBox { background: #1A1E2B; border: 1px solid #343C55; border-radius: 6px; padding: 6px; }
 QCheckBox { spacing: 8px; }
 QSlider::groove:horizontal { height: 6px; background: #2A3046; border-radius: 3px; }
@@ -51,6 +53,13 @@ QProgressBar { background: #1A1E2B; border: 1px solid #343C55; border-radius: 6p
 QProgressBar::chunk { background: #4F6BFF; border-radius: 6px; }
 QGroupBox { border: 1px solid #252B3D; border-radius: 10px; margin-top: 14px; padding-top: 10px; }
 QGroupBox::title { subcontrol-origin: margin; left: 12px; padding: 0 4px; color: #FFFFFF; }
+QHeaderView::section { background: #1A1E2B; color: #AEB4C2; border: none; border-right: 1px solid #252B3D;
+    padding: 6px; }
+QTableWidget { background: #171B27; border: 1px solid #252B3D; border-radius: 8px; gridline-color: #252B3D; }
+QTabBar::tab { background: #151823; color: #AEB4C2; padding: 8px 16px; border: 1px solid #252B3D;
+    border-bottom: none; border-top-left-radius: 8px; border-top-right-radius: 8px; }
+QTabBar::tab:selected { background: #2A3150; color: #FFFFFF; }
+QTabWidget::pane { border: none; }
 QScrollBar:vertical { background: #0F1117; width: 10px; margin: 0; }
 QScrollBar::handle:vertical { background: #2A3046; border-radius: 5px; min-height: 30px; }
 QScrollBar::add-line, QScrollBar::sub-line { height: 0; width: 0; }
