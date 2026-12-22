@@ -85,9 +85,20 @@ PLATFORMS: Dict[str, Platform] = {
                        "about $0.02 per second (Decart price)", lambda: DecartBackend,
                        (("lucy-2.6", "Lucy 2.6 (newest)"), ("lucy-latest", "Lucy - always the latest"),
                         ("lucy-2.5", "Lucy 2.5"), ("lucy-2.1", "Lucy 2.1 (older)"))),
+    # Xmax: no Python kit, so its official Web SDK runs in a hidden Edge/Chrome (engines/xmax.py).
+    # Prices from Xmax's Dec 18, 2026 launch: X2.2 about $6/hour (1 credit a second), Flash about $3/hour.
+    "xmax": Platform("xmax", "Xmax", "https://platform.xmax.ai",
+                     "about $3 an hour (Flash) or $6 an hour (X2.2), Xmax price; new accounts get 600 "
+                     "free credits", lambda: _xmax_backend(),
+                     (("x2.2", "X2.2 (sharper, up to 1080p)"), ("x2.2-flash", "X2.2 Flash (720p, half the price)"))),
 }
 DEFAULT_PLATFORM = "fal" if PLATFORMS["fal"].models else "decart"   # fal: no Lucy after Dec 27, 2026
 _MODEL_OK = re.compile(r"^[a-z0-9][a-z0-9./-]{1,79}$")
+
+
+def _xmax_backend():
+    from .xmax import XmaxBackend
+    return XmaxBackend
 
 
 def _fal_backend():
@@ -387,6 +398,10 @@ class FullLookEngine(TwinEngine):
         if not PLATFORMS[plat].models:
             return (f"{PLATFORMS[plat].short} stopped offering Decart's Lucy on Dec 27, 2026. Choose "
                     "Decart (direct) on the Upgrades page.")
+        if plat == "xmax":
+            from .xmax import find_browser
+            if not find_browser():
+                return "Full Look (Xmax) needs Microsoft Edge or Google Chrome on this computer."
         if plat == "fal":
             try:
                 import aiortc  # noqa: F401

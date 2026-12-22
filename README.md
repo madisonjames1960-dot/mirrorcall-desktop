@@ -6,12 +6,12 @@ result to Zoom, Teams or Meet as a normal camera (OBS Virtual Camera). There are
 - **Face Swap** - your real body, hands, clothes and room, moving exactly as you move, with the face from
   your photo.
 - **Full Look** - the person in your photo takes over your whole look (face, hair, head and body), doing
-  your movements. It runs on a live AI video platform you connect: **fal.ai** or **Decart**.
+  your movements. It runs on a live AI video platform you connect: **Xmax**, **Decart** or **fal.ai**.
 
 A small, faint tag in the corner of the video ("Digital twin" by default) tells people they are seeing a
 digital twin. In Settings you can change its words and pick which corner it sits in.
 
-In Twin Studio you can also put a picture of your choice behind you. fal.ai and Decart can only
+In Twin Studio you can also put a picture of your choice behind you. The Full Look platforms can only
 change a background from words, so MirrorCall does this part on your laptop, for free.
 
 ---
@@ -70,7 +70,7 @@ room stay as filmed.
 
 The swap model is licensed for non-commercial use only - see LICENSES.md.
 
-### Full Look (fal.ai or Decart)
+### Full Look (Xmax, Decart or fal.ai)
 Choose **Platform** and **Model**, paste your own API key → **Save and test** (about 10 seconds; shows a
 real picture and the speed) → **Use in calls: Full Look**.
 
@@ -78,6 +78,7 @@ real picture and the speed) → **Use in calls: Full Look**.
 |---|---|---|---|
 | fal.ai | Lucy 2.5 (default), Lucy 2.6 - fal stops all Decart Lucy models on Dec 27, 2026 (hidden from then on; use Decart direct) | https://fal.ai/dashboard/keys | about $0.02 per second |
 | Decart (direct) | Lucy 2.6 (default), Lucy latest, Lucy 2.5, Lucy 2.1 | https://platform.decart.ai | about $0.02 per second |
+| Xmax | X2.2 (default, up to 1080p), X2.2 Flash (720p) | https://platform.xmax.ai | about $6 an hour (X2.2) or $3 an hour (Flash); 600 free credits for new accounts |
 
 - Paid per second on your own account; the Live Session page shows the time used.
 - Each platform keeps its own key, stored only on this computer (`full_look.json` in the MirrorCall
@@ -87,6 +88,13 @@ real picture and the speed) → **Use in calls: Full Look**.
   `src/realtime/lucy.js`): model input first, then `ready` (with or without STUN/TURN servers, or a separate
   `iceservers` message, or Google's STUN after 1 second), WebRTC offer, `icecandidate`s kept until the
   `answer`, a repeated answer ignored. `tests/test_fulllook.py` plays fal's side in each of these ways.
+- Xmax has no Python kit, only browser and phone kits. MirrorCall runs Xmax's official Web SDK
+  (`@xmaxai/web-sdk` 2.2.1, MIT, kept in `mirrorcall/assets/xmax/sdk` with SHA-256 sums) in a hidden
+  Microsoft Edge (built into Windows 10/11; Chrome also works) and passes pictures to it over a private
+  link on 127.0.0.1 that needs a one-time secret. The browser uses a throw-away profile. If MirrorCall
+  stops, or stops sending pictures for 15 seconds, the page ends the Xmax session so nothing keeps costing
+  money. Your photo is uploaded to Xmax's storage for the session, as Xmax's SDK requires.
+  `tests/test_xmax.py` runs the whole route through a real hidden Edge with a stand-in for the SDK.
 
 **Your fal.ai balance and usage** (Upgrades page, under Full Look, when fal.ai is chosen): what is left on
 your fal.ai account, about how many minutes of Full Look that is, what you spent in the last 30 days (per
@@ -140,6 +148,7 @@ Details: docs/PROVIDER_INTEGRATION.md, docs/API_CONFIGURATION.md, docs/PROVIDER_
 | Face Swap on this laptop | Built and tested |
 | Face Swap on a cloud GPU | Built and tested against the server code with a test renderer; the real GPU server is run by the seller |
 | Full Look via fal.ai and Decart | Built and tested with stand-ins; **not yet tested live** against fal.ai or Decart |
+| Full Look via Xmax | Built; the hidden-Edge route tested with a stand-in SDK; **not yet tested live** with a real Xmax key |
 | Hold and reconnect (real face never shown) | Built and tested |
 | Digital twin tag on every frame | Built and tested |
 | Your own background picture (Twin Studio, both looks, on the laptop) | Built and tested |

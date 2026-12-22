@@ -250,6 +250,61 @@ def _check_avatar_parts() -> str:
     return "LemonSlice, Anam AI and D-ID adapters loaded; Anam SDK " + anam.__version__
 
 
+def run_xmax_link(browser: str, seconds: float = 20.0) -> str:
+    """Full Look on Xmax, end to end on this PC with a stand-in for Xmax's SDK (no internet, no cost):
+    MirrorCall -> hidden Edge/Chrome page -> SDK -> page -> MirrorCall. Returns what came back."""
+    import shutil
+    import time as _t
+
+    import cv2
+    import numpy as np
+
+    from .engines.xmax import XmaxBackend
+    from .engines.xmax_fake import write_fake_sdk
+
+    sdk = write_fake_sdk()
+    got = []
+    errors = []
+    ref = cv2.imencode(".jpg", np.full((64, 64, 3), 128, np.uint8))[1].tobytes()
+    b = XmaxBackend("selfcheck-key-123", ref, got.append, lambda s: None, lambda s: None, errors.append,
+                    model="x2.2", sdk_dir=sdk, browser=browser)
+    try:
+        b.start(seconds)
+        img = np.zeros((720, 1280, 3), np.uint8)
+        img[:, :640] = (255, 0, 0)                         # left half red, right half black
+        t_end = _t.time() + seconds
+        while _t.time() < t_end and len(got) < 5 and not errors:
+            b.send(img)
+            _t.sleep(1 / 30)
+        if errors:
+            raise RuntimeError(errors[0])
+        if not got:
+            raise RuntimeError("no pictures came back through the hidden browser")
+        out = got[-1]
+        left, right = out[:, : out.shape[1] // 2].mean((0, 1)), out[:, out.shape[1] // 2:].mean((0, 1))
+        if not (left[0] < 80 and left[1] > 170 and right.min() > 170):   # colours turned around: cyan / white
+            raise RuntimeError(f"picture came back wrong: left {left.round()}, right {right.round()}")
+        ua = str(b.hello.get("userAgent", ""))
+        return f"{len(got)} pictures back through {ua.split(')')[-1].strip()[:60] or 'the browser'}"
+    finally:
+        b.close()
+        shutil.rmtree(sdk, ignore_errors=True)
+
+
+def _check_xmax_link() -> str:
+    """Xmax plug-in: the bundled SDK is untouched, and if Edge/Chrome is here, the hidden-browser link works."""
+    from .engines.full_look import PLATFORMS
+    from .engines.xmax import find_browser, sdk_ok
+
+    if "xmax" not in PLATFORMS:
+        raise RuntimeError("Xmax is missing from the Full Look platforms")
+    detail = sdk_ok()
+    browser = find_browser()
+    if not browser:
+        return detail + "; no Edge/Chrome on this PC, live link not tried"
+    return detail + "; " + run_xmax_link(browser)
+
+
 CHECKS: list[tuple[str, Callable[[], str]]] = [
     ("imports", _check_imports),
     ("assets", _check_assets),
@@ -258,6 +313,7 @@ CHECKS: list[tuple[str, Callable[[], str]]] = [
     ("background", _check_background),
     ("full_look_parts", _check_full_look_parts),
     ("avatar_parts", _check_avatar_parts),
+    ("xmax_link", _check_xmax_link),
     ("window", _check_window),
     ("licence", _check_licence),
 ]

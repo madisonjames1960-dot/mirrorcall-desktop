@@ -44,7 +44,7 @@ def status_of(pid: str, creds: Optional[Credentials] = None, state: Optional[Ava
 BUILTIN = (
     ("standard", "Standard - Face Swap", "swap",
      "Your real body and room, with the face from your photo. Webcam-driven. Set up on the Upgrades page."),
-    ("pro", "Pro - Full Look (Decart)", "full",
+    ("pro", "Pro - Full Look (Xmax or Decart)", "full",
      "The photo takes over your whole look, live from your webcam. Set up on the Upgrades page."),
 )
 

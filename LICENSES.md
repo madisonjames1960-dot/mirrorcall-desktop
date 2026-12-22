@@ -36,7 +36,8 @@ the user from the facefusion-assets releases; they are InsightFace models for NO
 | LiveKit Python SDK 1.0.0 (Full Look live video) | Apache 2.0 | Free for personal and commercial use |
 
 | fal-client 1.1.0 (Full Look via fal.ai) | Apache 2.0 | Free for personal and commercial use |
+| Xmax Web SDK 2.2.1 (`@xmaxai/web-sdk`, Full Look via Xmax, kept in `mirrorcall/assets/xmax/sdk`, runs in Edge/Chrome) | MIT | Free for personal and commercial use (licence file included); its bundled Agora, Tencent TRTC/COS and Volcengine RTC web parts keep their own licences and are used only to reach Xmax's service |
 | aiortc 1.17.2 + PyAV 19.1.0 (Full Look WebRTC video) | BSD-3-Clause / BSD-3-Clause (PyAV bundles FFmpeg, LGPL) | Free to use; FFmpeg under LGPL |
 
-Full Look itself runs on the chosen platform's servers (fal.ai or Decart) under that platform's own terms of
+Full Look itself runs on the chosen platform's servers (Xmax, Decart or fal.ai) under that platform's own terms of
 service, paid per second from the user's own account there.

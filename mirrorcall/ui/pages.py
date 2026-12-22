@@ -678,7 +678,7 @@ class SettingsPage(QWidget):
         l4 = QVBoxLayout(g4)
         l4.addWidget(label("Face Swap test on this laptop: free.<br>"
                            "Face Swap on a cloud GPU: uses the hours on your access code.<br>"
-                           "Full Look: paid per second to the platform you connect (fal.ai or Decart), "
+                           "Full Look: paid per second to the platform you connect (Xmax, Decart or fal.ai), "
                            "on your own account. The Live Session page shows the time used. With fal.ai, Upgrades shows "
                            "your balance and what you spent.", "muted"))
         lay.addWidget(g4)

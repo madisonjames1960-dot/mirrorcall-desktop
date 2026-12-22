@@ -1,7 +1,7 @@
 """Upgrades page: set up the two looks.
 
 - Face Swap: a free (slow) test on this laptop, and smooth calls on a cloud GPU with an access code.
-- Full Look: the photo takes over your whole look, on a live video platform you connect (fal.ai or Decart).
+- Full Look: the photo takes over your whole look, on a live video platform you connect (Xmax, Decart or fal.ai).
 
 Every button here does something real. "Test" runs the look and only switches it on if it is smooth.
 """

@@ -1,0 +1,1 @@
+@xmaxai/web-sdk 2.2.1 (npm, MIT, dist/browser build) - downloaded 2026-12-22

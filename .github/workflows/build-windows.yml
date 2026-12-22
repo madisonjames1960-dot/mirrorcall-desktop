@@ -43,7 +43,8 @@ jobs:
       - name: Run MirrorCall tests
         env:
           QT_QPA_PLATFORM: offscreen
-        run: python -m pytest -q tests
+          MIRRORCALL_ONLINE_TESTS: "1"   # one free check that Xmax's real SDK runs in Edge and refuses a fake key
+        run: python -m pytest -q -rs tests
 
       - name: Build MirrorCall.exe
         run: python -m PyInstaller -y --log-level WARN MirrorCall.spec
