@@ -35,6 +35,11 @@ jobs:
           grep -viE '^(torch|torchaudio|fairseq)([=<> ]|$)' "$RUNNER_TEMP/MeanVC2/requirements.txt" > "$RUNNER_TEMP/req.txt"
           echo "fairseq is imported in:"; grep -rln "fairseq" "$RUNNER_TEMP/MeanVC2/src" "$RUNNER_TEMP/MeanVC2/runtime" "$RUNNER_TEMP/MeanVC2/preprocess" || true
           pip install -r "$RUNNER_TEMP/req.txt"
+      - name: Get sample voices
+        run: |
+          pip install remotezip
+          python voice_lab/get_samples.py "$RUNNER_TEMP/samples" "$RUNNER_TEMP/sample_work"
+          ls -la "$RUNNER_TEMP/samples"
       - name: Download models
         working-directory: ${{ runner.temp }}/MeanVC2
         run: |
@@ -43,11 +48,10 @@ jobs:
           # WavLM-Large (s3prl's copy of Microsoft's public checkpoint; the old GitHub link is gone)
           curl -fL --retry 3 -o preprocess/ckpts/wavlm_large.pt https://huggingface.co/s3prl/converted_ckpts/resolve/main/wavlm_large.pt
           # ECAPA-TDNN speaker model fine-tuned on WavLM (link given by MeanVC2's initialization.py)
-          gdown 1-aE1NfzpRCLxA4GUxX9ITI3F9LlbtEGP -O preprocess/ckpts/wavlm_large_finetune.pth
+          for i in 1 2 3; do gdown 1-aE1NfzpRCLxA4GUxX9ITI3F9LlbtEGP -O preprocess/ckpts/wavlm_large_finetune.pth && break; sleep 60; done
+          test -s preprocess/ckpts/wavlm_large_finetune.pth
           python initialization.py --task all
           ls -la preprocess/ckpts ckpts/pretrained_models ckpts/vocos
-      - name: Get sample voices
-        run: python voice_lab/get_samples.py "$RUNNER_TEMP/samples" "$RUNNER_TEMP/sample_work"
       - name: Run lab
         run: bash voice_lab/run_lab.sh "$RUNNER_TEMP/MeanVC2"
       - name: Save results
