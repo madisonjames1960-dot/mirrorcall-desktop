@@ -1,0 +1,9 @@
+# source (the caller's real voice)  ->  target (the voice they want)
+nigerian_male_1 us_female_1
+nigerian_female_1 us_male_1
+nigerian_male_2 british_female_2
+us_male_1 nigerian_female_2
+us_female_2 british_male
+british_female_1 us_male_2
+scottish_male us_female_1
+indian_male nigerian_female_2
