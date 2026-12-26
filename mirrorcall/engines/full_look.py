@@ -63,6 +63,11 @@ class Platform:
 
 
 PLATFORMS: Dict[str, Platform] = {
+    # Your MirrorCall account's minutes (mirrorcall.site): Xmax with the owner's key, paid in minutes.
+    "minutes": Platform("minutes", "MirrorCall minutes (your account)", "https://mirrorcall.site/account",
+                        "uses the minutes on your MirrorCall account. Buy minutes from the owner",
+                        lambda: _minutes_backend(),
+                        (("x2.2", "X2.2"),)),
     # Xmax: no Python kit, so its official Web SDK runs in a hidden Edge/Chrome (engines/xmax.py).
     # Prices from Xmax's Dec 18, 2026 launch: X2.2 about $6/hour (1 credit a second), Flash about $3/hour.
     "xmax": Platform("xmax", "Xmax", "https://platform.xmax.ai",
@@ -81,6 +86,15 @@ _MODEL_OK = re.compile(r"^[a-z0-9][a-z0-9./-]{1,79}$")
 def _xmax_backend():
     from .xmax import XmaxBackend
     return XmaxBackend
+
+
+def _minutes_backend():
+    from .minutes import MinutesBackend
+    return MinutesBackend
+
+
+def uses_account(platform: Optional[str] = None) -> bool:
+    return (platform or current_platform()) == "minutes"
 
 
 # ---------- the user's API keys (kept on this computer only) ----------
@@ -160,6 +174,9 @@ def set_model(model: str, root: Optional[Path] = None, platform: Optional[str] =
 
 def load_key(root: Optional[Path] = None, platform: Optional[str] = None) -> Optional[str]:
     platform = platform or current_platform(root)
+    if platform == "minutes":                      # the "key" is your account sign-in
+        from .. import account
+        return account.load_token(root)
     env = os.environ.get(f"{platform.upper()}_API_KEY", "").strip()
     if env:
         return env
@@ -168,6 +185,8 @@ def load_key(root: Optional[Path] = None, platform: Optional[str] = None) -> Opt
 
 
 def save_key(key: str, root: Optional[Path] = None, platform: Optional[str] = None) -> None:
+    if (platform or current_platform(root)) == "minutes":
+        raise ValueError("Sign in with your MirrorCall account in Settings instead.")
     key = (key or "").strip()
     if not key or any(c.isspace() for c in key) or len(key) < 10:
         raise ValueError("This does not look like an API key.")
@@ -179,6 +198,8 @@ def save_key(key: str, root: Optional[Path] = None, platform: Optional[str] = No
 
 def forget_key(root: Optional[Path] = None, platform: Optional[str] = None) -> None:
     platform = platform or current_platform(root)
+    if platform == "minutes":
+        return                                     # signing out is in Settings
     d = _read_store(root)
     d["keys"].pop(platform, None)
     _write_store(d, root)
@@ -372,11 +393,13 @@ class FullLookEngine(TwinEngine):
         except Exception:
             return "A part of MirrorCall is missing. Install MirrorCall again."
         plat = current_platform()
-        if plat == "xmax":
+        if plat in ("xmax", "minutes"):
             from .xmax import find_browser
             if not find_browser():
-                return "Xmax needs Microsoft Edge or Google Chrome on this computer."
+                return "Full Look needs Microsoft Edge or Google Chrome on this computer."
         if not load_key(platform=plat):
+            if plat == "minutes":
+                return "Sign in with your MirrorCall account in Settings."
             return "Add your API key on the Full Look page."
         return None
 
@@ -423,6 +446,8 @@ class FullLookEngine(TwinEngine):
     # --- engine interface ---
     def load_reference(self, rgb, landmarks) -> None:
         if not self.key:
+            if self.platform == "minutes":
+                raise EngineUnavailable("Sign in with your MirrorCall account in Settings.")
             raise EngineUnavailable(f"Add your {PLATFORMS[self.platform].short} API key on the Full Look page.")
         ref = reference_jpeg(rgb, landmarks)
         self.backend = self._factory(self.key, ref, self._on_frame, self._on_tick, self._on_state, self._on_error,
@@ -465,8 +490,12 @@ class FullLookEngine(TwinEngine):
 
     @property
     def stats(self) -> dict:
-        return {"frames": self._frames, "fps": round(self._fps, 1), "sent": self._sent,
-                "billed_s": self._billed}
+        st = {"frames": self._frames, "fps": round(self._fps, 1), "sent": self._sent,
+              "billed_s": self._billed}
+        left = getattr(self.backend, "balance_seconds", None)
+        if left is not None:
+            st["minutes_left_s"] = int(left)
+        return st
 
     def close(self) -> None:
         b, self.backend = self.backend, None

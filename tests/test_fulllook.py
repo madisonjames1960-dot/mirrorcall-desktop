@@ -210,7 +210,7 @@ def test_full_look_page_three_steps(monkeypatch, tmp_path):
         page.decart_forget.click()
         assert full_look.load_key() is None and st.chosen_engine() is None
         monkeypatch.delenv("MIRRORCALL_FULLLOOK_PLATFORM")
-        assert [page.platform_box.itemText(i) for i in range(page.platform_box.count())] == ["Xmax", "Decart"]
+        assert [page.platform_box.itemText(i) for i in range(page.platform_box.count())] == ["MirrorCall minutes (your account)", "Xmax", "Decart"]
         page.platform_box.setCurrentIndex(page._platform_ids.index("xmax"))   # switch platform
         assert full_look.current_platform() == "xmax" and "platform.xmax.ai" in page.platform_lbl.text()
         assert page.full_lbl.text() == "No Xmax key yet."
@@ -328,7 +328,7 @@ def test_platforms_keep_their_own_keys(tmp_path, monkeypatch):
     assert full_look.load_key(tmp_path, platform="decart") == "dk_old_abcdefghijklmnop"
     full_look.forget_key(tmp_path)
     assert full_look.load_key(tmp_path) is None and full_look.load_key(tmp_path, platform="decart")
-    assert list(full_look.PLATFORMS) == ["xmax", "decart"]
+    assert list(full_look.PLATFORMS) == ["minutes", "xmax", "decart"]
 
 
 def test_a_saved_fal_choice_falls_back_to_xmax(tmp_path, monkeypatch):

@@ -41,6 +41,21 @@ Windows 10: `MirrorCallCamera64/32.dll`, a DirectShow filter (from softcam, MIT)
 (`scCreateCamera` / `scSendFrame`). The installer registers the part that fits the PC (`regserver`).
 A waiting picture is sent while no session runs.
 
+## Sign in with a mirrorcall.site account (0.7.0)
+- `mirrorcall/account.py`. MirrorCall opens with an approved mirrorcall.site account (the owner approves
+  or pauses accounts on the website's owner page), or with an older MirrorCall key (`licence.py`).
+- Sign-in sends email + password once to `POST /api/auth {action: appLogin}` with the header
+  `X-MirrorCall-App: 1` (no Origin, no cookie). The website returns an app token (`mca_...`, 90 days,
+  stored hashed in `mc_sessions`); the app keeps it encrypted (SecureStore/DPAPI), never the password.
+- Start-up: `GET /api/auth?action=me` with the token. Approved = opens. Pending or paused = the sign-in
+  screen says why. Offline: an account checked in the last 3 days still opens. While open, it checks
+  again every 30 minutes; pausing the account (which also signs it out) closes the app.
+- Full Look platform "MirrorCall minutes": `/api/studio` start (short-lived Xmax key for one session),
+  beat every 10 s, stop - the same calls as the website studio, so minutes come off one balance and
+  only one session per account runs at a time (a new start takes over).
+- The website accepts app calls only on `/api/auth` (appLogin, appLogout, me) and `/api/studio`; the
+  owner page's actions never accept an app token.
+
 ## Built-in updates (0.6.1)
 `mirrorcall/updates.py` + `mirrorcall/ui/updatebar.py`. On start MirrorCall reads `update.json` from
 `https://github.com/madisonjames1960-dot/mirrorcall-desktop/releases/latest/download/` (HTTPS, GitHub hosts only).

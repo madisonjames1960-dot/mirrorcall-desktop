@@ -522,7 +522,11 @@ class LivePage(QWidget):
             return ""
         s = eng.stats
         used = s.get("billed_s", 0)
-        return f"<br>Time used: {used // 60} min {used % 60} s"
+        out = f"<br>Time used: {used // 60} min {used % 60} s"
+        if "minutes_left_s" in s:
+            from ..account import minutes_text
+            out += f"<br>Minutes left: {minutes_text(s['minutes_left_s'])}"
+        return out
 
     def tick(self):
         p = self.st.pipeline
@@ -593,10 +597,23 @@ class SettingsPage(QWidget):
         l1.addLayout(row)
         lay.addWidget(g1)
 
-        gl = QGroupBox("Your MirrorCall key")
+        gl = QGroupBox("Your MirrorCall account and key")
         ll = QVBoxLayout(gl)
+        self.account_lbl = label(self.account_text(), "muted")
+        self.account_lbl.setWordWrap(True)
+        ll.addWidget(self.account_lbl)
+        arow = QHBoxLayout()
+        self.account_btn = QPushButton()
+        self.account_btn.clicked.connect(self.account_clicked)
+        self.minutes_btn = QPushButton("Check my minutes")
+        self.minutes_btn.clicked.connect(self.check_minutes)
+        arow.addWidget(self.account_btn)
+        arow.addWidget(self.minutes_btn)
+        arow.addStretch()
+        ll.addLayout(arow)
         ll.addWidget(label(self.licence_text(), "muted"))
         lay.addWidget(gl)
+        self._refresh_account()
 
         gc = QGroupBox("Calls")
         lc = QGridLayout(gc)
@@ -689,10 +706,61 @@ class SettingsPage(QWidget):
         try:
             lic = licence.current()
         except licence.LicenceError:
-            return f"No working key. Computer code: <b>{code}</b>"
+            return f"No working key (not needed if you sign in above). Computer code: <b>{code}</b>"
         who = f"Made for <b>{html.escape(lic.name)}</b>. " if lic.name else ""
         return (f"{who}Ends: <b>{lic.ends_text()}</b>. Key {html.escape(lic.key_id)}, "
                 f"for this computer only ({code}).")
+
+    @staticmethod
+    def account_text() -> str:
+        from .. import account
+        u = account.cached_user()
+        if not account.signed_in() or u is None:
+            return "Not signed in. Sign in with your mirrorcall.site account to use your minutes for Full Look."
+        state = {"approved": "approved", "pending": "waiting for the owner's approval",
+                 "blocked": "paused by the owner"}.get(u.status, u.status)
+        return (f"Signed in as <b>{html.escape(u.name or u.email)}</b> ({html.escape(u.email)}), {state}. "
+                f"Minutes: <b>{account.minutes_text(u.balance_seconds)}</b> (when last checked).")
+
+    def _refresh_account(self):
+        from .. import account
+        on = account.signed_in()
+        self.account_btn.setText("Sign out" if on else "Sign in with my MirrorCall account")
+        self.minutes_btn.setVisible(on)
+        self.account_lbl.setText(self.account_text())
+
+    def account_clicked(self):
+        from .. import account
+        if account.signed_in():
+            if QMessageBox.question(self, APP_NAME, "Sign out of your MirrorCall account on this computer?") != \
+                    QMessageBox.StandardButton.Yes:
+                return
+            account.sign_out()
+            self._refresh_account()
+            self.on_change()
+            QMessageBox.information(self, APP_NAME, "Signed out. Without a MirrorCall key, MirrorCall asks you "
+                                    "to sign in the next time it opens.")
+            return
+        from .activate import SignInBox
+        from PySide6.QtWidgets import QDialog
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Sign in")
+        dlg.setMinimumWidth(420)
+        v = QVBoxLayout(dlg)
+        v.addWidget(label("Sign in with your MirrorCall account", "h2"))
+        v.addWidget(SignInBox(lambda u: dlg.accept(), dlg))
+        dlg.exec()
+        self._refresh_account()
+        self.on_change()
+
+    def check_minutes(self):
+        from .. import account
+        try:
+            account.me()
+        except account.AccountError as e:
+            QMessageBox.warning(self, APP_NAME, str(e))
+        self._refresh_account()
+        self.on_change()
 
     def save_calls(self):
         try:

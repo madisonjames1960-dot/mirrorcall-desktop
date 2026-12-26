@@ -85,8 +85,9 @@ class UpgradesPage(QWidget):
         self.look_why = label("")                 # ready / not ready yet, in plain words
         l6.addWidget(self.look_why)
         lay.addWidget(g6)
-        lay.addWidget(label("Paid per second on your own account. If it drops in a call, MirrorCall holds the "
-                            "last picture and reconnects. Your real face is never shown.", "muted"))
+        lay.addWidget(label("Paid per second, from your MirrorCall minutes or your own Xmax or Decart account. "
+                            "If it drops in a call, MirrorCall holds the last picture and reconnects. "
+                            "Your real face is never shown.", "muted"))
         self._full_testing = None
         self._full_result = None
         self.full_timer = QTimer(self)
@@ -116,16 +117,31 @@ class UpgradesPage(QWidget):
     def refresh(self) -> None:
         plat = full_look.PLATFORMS[full_look.current_platform()]
         name = plat.short
-        self.platform_lbl.setText(f"Get a key: <a href='{plat.key_page}'>{plat.key_page}</a> - {plat.price}")
+        minutes = full_look.uses_account(plat.id)
         has_key = full_look.load_key() is not None
-        self.decart_forget.setVisible(has_key)
+        if minutes:
+            from .. import account
+            u = account.cached_user()
+            if has_key and u:
+                self.platform_lbl.setText(f"Uses the minutes on your MirrorCall account ({account.minutes_text(u.balance_seconds)} "
+                                          f"left when last checked). Buy minutes from the owner.")
+            else:
+                self.platform_lbl.setText("Sign in with your MirrorCall account in Settings to use your minutes.")
+        else:
+            self.platform_lbl.setText(f"Get a key: <a href='{plat.key_page}'>{plat.key_page}</a> - {plat.price}")
+        for w in (self.decart_edit, self.decart_save):
+            w.setVisible(not minutes)
+        self.decart_forget.setVisible(has_key and not minutes)
         self.full_test_btn.setVisible(has_key)
+        self.full_test_btn.setText("Test (uses a few seconds of minutes)" if minutes else "Test again")
         self.decart_edit.setPlaceholderText(f"{name} key saved - paste a new one to replace it" if has_key
                                             else f"Paste your {name} API key")
         test = upgrades.saved_tests(self.st.settings).get("full_look")
         if self._full_testing is None:
             if not has_key:
-                self.full_lbl.setText(f"No {name} key yet.")
+                self.full_lbl.setText("Not signed in yet." if minutes else f"No {name} key yet.")
+            elif minutes and not test:
+                self.full_lbl.setText("Signed in. Press Test to check Full Look.")
             elif test:
                 self.full_lbl.setText(_c("Last test: " + test.get("message", ""), GOOD if test.get("ok") else WARN))
             else:
