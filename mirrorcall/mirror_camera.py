@@ -102,7 +102,7 @@ class SharedPicture:
     """Writes NV12 pictures into the block the Windows 11 camera reads (any writable buffer in tests)."""
 
     def __init__(self, buf, width: int = WIDTH, height: int = HEIGHT):
-        self.buf = memoryview(buf)
+        self.buf = memoryview(buf).cast("B")   # plain bytes (a ctypes array reports its own format)
         if len(self.buf) < HEADER_SIZE + width * height * 3 // 2:
             raise CameraError("Shared picture block is too small")
         self.width, self.height = width, height

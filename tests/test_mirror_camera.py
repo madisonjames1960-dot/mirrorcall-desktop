@@ -118,3 +118,15 @@ def test_hr_messages_are_plain():
     assert "Privacy" in mc._explain_hr(0x80070005)
     assert "Reinstall" in mc._explain_hr(0x80040154)
     assert "0x80004005" in mc._explain_hr(0x80004005)
+
+
+def test_shared_picture_on_a_ctypes_block():
+    """On Windows the block is a ctypes array over shared memory (its memoryview format is '<B')."""
+    import ctypes
+
+    block = (ctypes.c_ubyte * mc.SHM_SIZE)()
+    pic = mc.SharedPicture(block)
+    pic.write(solid(mc.WIDTH, mc.HEIGHT, (10, 20, 30)), tick_ms=5)
+    assert struct.unpack_from("<I", bytes(block[:4]))[0] == mc.MAGIC
+    assert bytes(block[mc.HEADER_SIZE:mc.HEADER_SIZE + 8]) == rgb_to_nv12(solid(mc.WIDTH, mc.HEIGHT, (10, 20, 30)))[:8].tobytes()
+    pic.buf.release()
