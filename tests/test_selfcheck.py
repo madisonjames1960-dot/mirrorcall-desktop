@@ -32,18 +32,25 @@ def test_camera_check_only_when_asked(tmp_path, monkeypatch):
     import mirrorcall.selfcheck as sc
 
     monkeypatch.setattr(sc, "_check_virtual_camera", lambda: "sent 10 frames to 'fake'")
+    monkeypatch.setattr(sc, "_check_mirrorcall_camera", lambda: "MirrorCall Camera 'fake'")
     out = tmp_path / "r.json"
     sc.run(str(out), with_camera=True)
-    assert json.loads(out.read_text())["checks"]["virtual_camera"]["ok"] is True
+    checks = json.loads(out.read_text())["checks"]
+    assert checks["virtual_camera"]["ok"] is True and checks["mirrorcall_camera"]["ok"] is True
     sc.run(str(out))
-    assert "virtual_camera" not in json.loads(out.read_text())["checks"]
+    checks = json.loads(out.read_text())["checks"]
+    assert "virtual_camera" not in checks and "mirrorcall_camera" not in checks
 
 
-def test_camera_check_explains_missing_obs(tmp_path):
-    """On a machine without OBS (like this Linux test box) the camera check fails clearly."""
+def test_camera_check_explains_missing_obs(tmp_path, monkeypatch):
+    """On a machine without OBS or the camera parts (like the test machine) the camera checks fail clearly."""
+    monkeypatch.setenv("MIRRORCALL_CAMERA_DIR", str(tmp_path))
     import mirrorcall.selfcheck as sc
 
     out = tmp_path / "r.json"
     assert sc.run(str(out), with_camera=True) == 1
-    detail = json.loads(out.read_text())["checks"]["virtual_camera"]["detail"]
-    assert "RuntimeError" in detail
+    checks = json.loads(out.read_text())["checks"]
+    assert "RuntimeError" in checks["virtual_camera"]["detail"]
+    # MirrorCall Camera's parts are not installed here either: it says so plainly.
+    assert checks["mirrorcall_camera"]["ok"] is False
+    assert "MirrorCall Camera" in checks["mirrorcall_camera"]["detail"] or "Reinstall" in checks["mirrorcall_camera"]["detail"]

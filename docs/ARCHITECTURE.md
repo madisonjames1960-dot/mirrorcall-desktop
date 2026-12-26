@@ -30,8 +30,16 @@ Adding a platform: one backend class (`start` / `send` / `close`, callbacks `on_
 
 ## Pipeline
 
-`pipeline.py`: camera -> face tracking -> Full Look -> your background picture -> tag -> OBS Virtual
-Camera, with audio sync (`sync.py`, `audio.py`).
+`pipeline.py`: camera -> face tracking -> Full Look -> your background picture -> tag -> MirrorCall Camera
+(and OBS Virtual Camera while OBS is still installed), with audio sync (`sync.py`, `audio.py`).
+
+## MirrorCall Camera (0.7.0)
+`mirror_camera.py` + `camera/`. Windows 11: `MirrorCallCameraMF.dll`, a Media Foundation virtual camera
+source (from VCamSample, MIT); MirrorCall calls `MCCam_Start` at launch (session lifetime, current user),
+Windows' Frame Server loads the source, creates `Global\MirrorCallCamera1` and reads NV12 pictures from it.
+Windows 10: `MirrorCallCamera64/32.dll`, a DirectShow filter (from softcam, MIT); MirrorCall is the sender
+(`scCreateCamera` / `scSendFrame`). The installer registers the part that fits the PC (`regserver`).
+A waiting picture is sent while no session runs.
 
 ## Built-in updates (0.6.1)
 `mirrorcall/updates.py` + `mirrorcall/ui/updatebar.py`. On start MirrorCall reads `update.json` from

@@ -170,9 +170,10 @@ def _check_virtual_camera() -> str:
         cam.stop()
 
 
-def _find_colour(colour_rgb, apis, seconds_each: float = 6.0, indexes=range(8), tolerance: int = 25) -> list:
-    """Open cameras like call apps do and return [(api name, index, mean colour)] for every camera
-    that shows the given colour."""
+def _find_colour(colour_rgb, apis, seconds_each: float = 6.0, indexes=range(8), tolerance: int = 25,
+                 seen: list | None = None) -> list:
+    """Open cameras like call apps do and return [(api name, index, mean colour, size)] for every
+    camera that shows the given colour. Other cameras' last colours go into `seen`."""
     import cv2
     import numpy as np
 
@@ -185,15 +186,19 @@ def _find_colour(colour_rgb, apis, seconds_each: float = 6.0, indexes=range(8), 
                 continue
             try:
                 end = time.monotonic() + seconds_each
+                last = None
                 while time.monotonic() < end:
                     ok, img = cap.read()
                     if ok and img is not None and img.size:
                         mean_rgb = img.reshape(-1, 3).mean(axis=0)[::-1]
+                        last = (api_name, index, tuple(int(c) for c in mean_rgb), f"{img.shape[1]}x{img.shape[0]}")
                         if np.abs(mean_rgb - colour_rgb).max() <= tolerance:
-                            found.append((api_name, index, tuple(int(c) for c in mean_rgb),
-                                          f"{img.shape[1]}x{img.shape[0]}"))
+                            found.append(last)
+                            last = None
                             break
                     time.sleep(0.05)
+                if last is not None and seen is not None:
+                    seen.append(last)
             finally:
                 cap.release()
     return found
@@ -232,13 +237,18 @@ def _check_mirrorcall_camera() -> str:
         apis = [("DirectShow", cv2.CAP_DSHOW)]
         if cam.backend == "mf":
             apis.append(("Media Foundation", cv2.CAP_MSMF))
-        found = _find_colour(colour_rgb, apis, tolerance=12)   # 12: colours must come out right
+        others: list = []
+        found = _find_colour(colour_rgb, apis, seen=others)
         if not found:
-            raise RuntimeError(f"No camera showed MirrorCall Camera's picture ({cam.backend})")
+            raise RuntimeError(f"No camera showed MirrorCall Camera's picture ({cam.backend}). Seen: {others}")
         missing = [a for a, _ in apis if a not in {f[0] for f in found}]
         if missing:
-            raise RuntimeError(f"MirrorCall Camera's picture did not show (or had the wrong colours) through: "
-                               f"{', '.join(missing)}. Seen: {found}")
+            raise RuntimeError(f"MirrorCall Camera's picture did not show through: {', '.join(missing)}. "
+                               f"Found: {found}. Seen: {others}")
+        # DirectShow apps (Zoom, Telegram, OBS) must get exact colours (BT.601, like webcams).
+        for a, i, c, size in found:
+            if a == "DirectShow" and max(abs(x - y) for x, y in zip(c, colour_rgb)) > 8:
+                raise RuntimeError(f"Colours are off through DirectShow: sent {colour_rgb}, got {c}")
         kind = "Windows 11 camera" if cam.backend == "mf" else "DirectShow camera (Windows 10)"
         seen = "; ".join(f"{a} camera {i} {size} colour {c}" for a, i, c, size in found)
         used = " (a call app took pictures)" if cam.in_use() or cam.backend == "ds" else ""
@@ -347,10 +357,9 @@ def run(out_path: str | None, with_camera: bool = False) -> int:
     ok = True
     checks = CHECKS
     if with_camera:
-        checks = checks + [("mirrorcall_camera", _check_mirrorcall_camera)]
-        from .obs_camera import obs_installed
-        if obs_installed():
-            checks = checks + [("virtual_camera", _check_virtual_camera)]
+        # MirrorCall Camera, and the OBS Virtual Camera that MirrorCall-Setup still installs.
+        checks = checks + [("mirrorcall_camera", _check_mirrorcall_camera),
+                           ("virtual_camera", _check_virtual_camera)]
     for name, fn in checks:
         start = time.perf_counter()
         try:

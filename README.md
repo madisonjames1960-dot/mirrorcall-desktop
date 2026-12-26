@@ -1,8 +1,9 @@
 # MirrorCall
 
 Full Look for video calls on Windows. MirrorCall takes your webcam and redraws you live as the person in
-your photo (face, hair, head and body), copying your movements. The result goes to Zoom, Teams or Meet as a
-normal camera (OBS Virtual Camera). It runs on a live AI video platform you connect: **Xmax** or **Decart**.
+your photo (face, hair, head and body), copying your movements. The result goes to Zoom, Teams, Meet,
+WhatsApp and other call apps as a normal camera called **MirrorCall Camera** (no OBS needed, since 0.7.0).
+It runs on a live AI video platform you connect: **Xmax** or **Decart**.
 
 A small tag in the corner of the video ("Digital twin" by default) tells people they are seeing a digital
 twin. In Settings you can change its words and corner. In Twin Studio you can put a picture behind you.
@@ -19,8 +20,9 @@ D-ID) were removed.
    (shown because the installer is not code-signed yet).
 3. Click **Yes** when Windows asks to allow changes, then **Next** → **Install**.
    - Python is **not** needed. Everything is inside MirrorCall.
-   - If the PC does not have **OBS Studio**, the installer adds it automatically. It provides the
-     "OBS Virtual Camera" that Zoom, Teams, Meet and MirrorCall's own call page use.
+   - The installer adds **MirrorCall Camera**, MirrorCall's own camera (see section 2b).
+   - For now it still adds **OBS Studio** if the PC does not have it, and MirrorCall also sends the
+     picture to "OBS Virtual Camera", so call apps already set to that camera keep working.
 4. Open **MirrorCall** from the desktop shortcut.
 5. **Activate:** the first time, MirrorCall shows this computer's code. Send it to your MirrorCall
    seller (the **Send on WhatsApp** button does this), paste the key you get back, then press
@@ -37,11 +39,27 @@ Developers working on the code: see section 7.
 2. **Full Look:** pick Xmax or Decart, paste your API key, press **Save and test**. When the test passes,
    Full Look is used in your calls.
 3. **Live Session** → **Start session**.
-4. In **Zoom / Teams / Meet** pick the camera **OBS Virtual Camera** (and the microphone **CABLE Output** if
-   you set "Send my voice to = CABLE Input" in Live Session).
+4. In your call app pick the camera **MirrorCall Camera** (Windows 11 may show it as "MirrorCall Camera
+   (Windows Virtual Camera)"), and the microphone **CABLE Output** if you set "Send my voice to = CABLE
+   Input" in Live Session. MirrorCall Camera is there whenever MirrorCall is open; until you press Start it
+   shows a waiting picture.
 
 The **Start call** button (Dashboard and Live Session) turns your twin on, makes an invite link on your
 call server (Settings → Calls), copies it and opens the host page.
+
+## 2b. MirrorCall Camera: which apps see it
+
+| | Windows 11 | Windows 10 |
+|---|---|---|
+| Zoom, Teams, Discord, Telegram Desktop, OBS | yes | yes |
+| Google Meet / any site in Chrome or Edge | yes | yes |
+| WhatsApp Desktop, Windows Camera app (Store apps) | yes (Windows 11 camera) | **no**: Windows 10 does not let Store apps see software cameras |
+| Phone apps | no (phones only use their own camera) | no |
+
+Windows 11 uses a Windows 11 virtual camera that Windows' own camera service shares with every app.
+Windows 10 uses a DirectShow camera, which desktop apps see. Details: `camera/README.md`. If a call app
+was open before MirrorCall, close and reopen it so it lists the camera. On Windows 11, camera access for
+desktop apps must be on (Settings → Privacy & security → Camera).
 
 ## 3. Full Look
 
@@ -82,12 +100,13 @@ call server (Settings → Calls), copies it and opens the host page.
 | Hold and reconnect (real face never shown) | Built and tested |
 | Digital twin tag on every frame | Built and tested |
 | Your own background picture (Twin Studio, on the laptop) | Built and tested |
-| OBS Virtual Camera output | Built and tested on Windows (GitHub build machine) |
+| MirrorCall Camera (own camera, no OBS) | Built; tested on GitHub's Windows Server 2025 (Windows 11 camera) and Server 2022 (Windows 10 camera) machines: a picture sent by MirrorCall comes out with the right colours through DirectShow and Media Foundation, under the name MirrorCall Camera. **Not yet tested in Zoom, Teams, Meet or WhatsApp themselves** |
+| OBS Virtual Camera output (kept for now) | Built and tested on Windows (GitHub build machine) |
 | VB-CABLE audio routing, lip sync, noise gate | Built and tested (logic) |
 
 ## 6. MirrorCall Calls (own call page)
 
-WhatsApp blocks virtual cameras, so MirrorCall has its own call page. Video and audio go straight between
+WhatsApp on phones (and WhatsApp Desktop on Windows 10) cannot use MirrorCall Camera, so MirrorCall also has its own call page. Video and audio go straight between
 the two browsers (WebRTC, encrypted); the server only connects them. Only you can create call links: they
 need your **host key** (Settings → Calls, saved encrypted). Rooms allow 1 host + 1 guest and expire after
 3 hours. The guest always sees an "AI twin" notice.
@@ -123,8 +142,12 @@ pushed to `main` (`.github/workflows/build-windows.yml`). Each build:
    hidden from the machine, to prove customers do not need it.
 3. Downloads the official OBS Studio installer and checks its OBS Project digital signature.
 4. Makes `MirrorCall-Setup-<version>.exe` (Inno Setup).
-5. Installs it silently like a customer, checks OBS was installed, runs the self-check again
-   **including sending frames to the OBS Virtual Camera**, then uninstalls.
+5. Installs it silently like a customer, checks OBS and the right MirrorCall Camera part were installed,
+   runs the self-check again **including a picture through MirrorCall Camera and through the OBS Virtual
+   Camera**, then uninstalls and checks MirrorCall Camera is removed.
+
+The MirrorCall Camera parts are built first (`camera-build`, Visual Studio C++) and tested on a Windows 11
+family machine and a Windows 10 family machine (`camera-test`).
 
 Download the installer: GitHub → **Actions** → latest green "Build Windows installer" run →
 **Artifacts** → `MirrorCall-Setup`.
@@ -145,7 +168,8 @@ mirrorcall/
   compositor.py    1280x720 output + tag
   sync.py          audio/video timing
   audio.py         mic -> clean-up -> virtual cable
-  video_out.py     virtual camera output (uses obs_camera.py)
+  video_out.py     camera output: MirrorCall Camera (mirror_camera.py) + OBS Virtual Camera (obs_camera.py)
+camera/            MirrorCall Camera drivers: mf/ (Windows 11), ds/ (Windows 10), build.ps1
   profiles.py      twins, consent, export/delete
   secure_store.py  encryption
   licence.py       licence keys: this PC's code, key check, block-list check
