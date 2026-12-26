@@ -71,6 +71,17 @@ jobs:
           New-Item $dir -ItemType Directory -Force | Out-Null
           Copy-Item camera-dlls\*.dll $dir -Force
           if ($build -ge 22000) {
+            # A build machine has no camera privacy choice set yet, so Windows refuses every camera
+            # (E_ACCESSDENIED). Allow cameras for desktop apps, as on a normal PC.
+            foreach ($root in "HKLM:", "HKCU:") {
+              $k = "$root\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\webcam"
+              New-Item $k -Force | Out-Null
+              Set-ItemProperty $k -Name Value -Value "Allow"
+              New-Item "$k\NonPackaged" -Force | Out-Null
+              Set-ItemProperty "$k\NonPackaged" -Name Value -Value "Allow"
+            }
+            Start-Service FrameServer, FrameServerMonitor -ErrorAction Continue
+            Get-Service FrameServer, FrameServerMonitor | Format-Table Name, Status
             $p = Start-Process regsvr32 -ArgumentList "/s", "`"$dir\MirrorCallCameraMF.dll`"" -Wait -PassThru
             "register Windows 11 camera: exit $($p.ExitCode)"
           } else {
