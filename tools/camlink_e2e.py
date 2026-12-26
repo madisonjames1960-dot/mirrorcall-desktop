@@ -104,7 +104,12 @@ def main() -> int:
             logs: list[str] = []
             page.on("console", lambda m: logs.append(f"{m.type}: {m.text}"))
             page.goto(f"https://{HOST}/camtest.html")
-            page.wait_for_function("window.camState && window.camState.state === 'live'", timeout=30000)
+            # Polled from here: the page's own CSP (no eval) is kept, so wait_for_function can't be used.
+            deadline = time.time() + 30
+            while (page.evaluate("() => (window.camState || {}).state") or "") != "live":
+                if time.time() > deadline:
+                    raise RuntimeError(f"page never went live: {page.evaluate('() => window.camState || null')}; logs {logs[-10:]}")
+                time.sleep(0.5)
             time.sleep(2)
             apis = [("DirectShow", cv2.CAP_DSHOW)] + ([("Media Foundation", cv2.CAP_MSMF)] if mc.backend_for_this_pc() == "mf" else [])
             seen: list = []
@@ -114,8 +119,8 @@ def main() -> int:
                 time.sleep(2)
                 found += selfcheck._find_colour((40, 200, 120), [x for x in apis if x[0] in missing], seconds_each=12.0, seen=seen)
                 missing = [a for a, _ in apis if a not in {f[0] for f in found}]
-            state = page.evaluate("window.camState")
-            sent = page.evaluate("window.camSent || 0")
+            state = page.evaluate("() => window.camState")
+            sent = page.evaluate("() => window.camSent || 0")
             if missing or not found:
                 raise RuntimeError(f"website picture not seen through {missing or 'any camera'}; found {found}; seen {seen}; page {state}; logs {logs[-10:]}")
             dshow = [f for f in found if f[0] == "DirectShow"]
