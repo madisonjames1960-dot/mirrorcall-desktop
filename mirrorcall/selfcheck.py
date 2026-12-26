@@ -242,6 +242,10 @@ def _check_mirrorcall_camera() -> str:
         if not found:
             raise RuntimeError(f"No camera showed MirrorCall Camera's picture ({cam.backend}). Seen: {others}")
         missing = [a for a, _ in apis if a not in {f[0] for f in found}]
+        if missing:   # one more, slower try: Windows' camera service can take a moment to hand over
+            time.sleep(2)
+            found += _find_colour(colour_rgb, [x for x in apis if x[0] in missing], seconds_each=12.0, seen=others)
+            missing = [a for a, _ in apis if a not in {f[0] for f in found}]
         if missing:
             raise RuntimeError(f"MirrorCall Camera's picture did not show through: {', '.join(missing)}. "
                                f"Found: {found}. Seen: {others}")

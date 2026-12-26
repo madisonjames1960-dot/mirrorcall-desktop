@@ -206,7 +206,10 @@ jobs:
             Start-Service FrameServer, FrameServerMonitor -ErrorAction Continue
           }
           $setup = (Get-ChildItem helper-setup\MirrorCall-Camera-Setup-*.exe).FullName
-          $p = Start-Process $setup -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/LOG=helper-install.log" -Wait -PassThru
+          # Wait for the installer only (Start-Process -Wait would also wait for the helper it starts).
+          $p = Start-Process $setup -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/LOG=helper-install.log" -PassThru
+          $null = $p.Handle
+          if (-not $p.WaitForExit(600000)) { Stop-Process -Id $p.Id -Force; throw "Install took longer than 10 minutes" }
           if ($p.ExitCode -ne 0) { Get-Content helper-install.log -Tail 40; throw "Install failed (exit $($p.ExitCode))" }
           $app = "$env:ProgramFiles\MirrorCall Camera"
           Get-ChildItem $app | Format-Table Name, Length
@@ -235,8 +238,10 @@ jobs:
         run: |
           $u = "$env:ProgramFiles\MirrorCall Camera\unins000.exe"
           if (-not (Test-Path $u)) { "not installed"; exit 0 }
-          $p = Start-Process $u -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait -PassThru
-          Start-Sleep 3
+          $p = Start-Process $u -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -PassThru
+          $null = $p.Handle
+          if (-not $p.WaitForExit(600000)) { Stop-Process -Id $p.Id -Force; throw "Uninstall took longer than 10 minutes" }
+          Start-Sleep 5
           if (Get-Process MirrorCallCamera -ErrorAction SilentlyContinue) { throw "Helper still running after uninstall" }
           if (Test-Path "$env:ProgramFiles\MirrorCall Camera\MirrorCallCamera.exe") { throw "Helper program left behind" }
           $left = @("{B1EDE089-AB36-482A-B84A-A3878F4B12DA}", "{BF65FF50-CD9C-499A-87DA-11F887034A6B}") | Where-Object {

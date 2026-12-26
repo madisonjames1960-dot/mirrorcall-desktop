@@ -150,6 +150,10 @@ def check_live_picture() -> str:
         if not found:
             raise RuntimeError(f"No camera showed the website's picture. Seen: {seen}")
         missing = [a for a, _ in apis if a not in {f[0] for f in found}]
+        if missing:   # one more, slower try
+            time.sleep(2)
+            found += selfcheck._find_colour(colour, [x for x in apis if x[0] in missing], seconds_each=12.0, seen=seen)
+            missing = [a for a, _ in apis if a not in {f[0] for f in found}]
         if missing:
             raise RuntimeError(f"Picture did not show through {missing}. Found {found}, seen {seen}")
         for a, i, c, size in found:
