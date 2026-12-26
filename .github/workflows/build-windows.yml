@@ -190,7 +190,7 @@ jobs:
         with:
           python-version: ${{ env.PYTHON_VERSION }}
       - name: Install packages
-        run: python -m pip install numpy==1.26.4 opencv-contrib-python==4.10.0.84
+        run: python -m pip install numpy==1.26.4 opencv-contrib-python==4.10.0.84 playwright==1.58.0 cryptography==50.0.2
       - name: Install the helper like a customer (silent) and check what it set up
         run: |
           $build = [System.Environment]::OSVersion.Version.Build
@@ -233,6 +233,12 @@ jobs:
           $code = $LASTEXITCODE
           "== helper log"; Get-Content "$env:LOCALAPPDATA\MirrorCall Camera\helper.log" -ErrorAction SilentlyContinue
           if ($code -ne 0) { throw "Helper test failed" }
+      - name: The website's camera link in a real Edge, into the helper
+        run: |
+          python tools/camlink_e2e.py camlink-e2e-${{ matrix.os }}.json
+          $code = $LASTEXITCODE
+          "== helper log"; Get-Content "$env:LOCALAPPDATA\MirrorCall Camera\helper.log" -Tail 15 -ErrorAction SilentlyContinue
+          if ($code -ne 0) { throw "Website link test failed" }
       - name: Uninstall and check everything is removed
         if: always()
         run: |
@@ -256,6 +262,7 @@ jobs:
           name: helper-test-${{ matrix.os }}
           path: |
             helper-test-*.json
+            camlink-e2e-*.json
             helper-install.log
           retention-days: 14
 
