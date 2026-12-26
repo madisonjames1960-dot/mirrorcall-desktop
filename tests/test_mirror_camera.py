@@ -64,23 +64,34 @@ def test_shared_picture_refuses_wrong_size():
         mc.SharedPicture(bytearray(100))
 
 
-def _nv12_to_rgb_bt709(nv12, w, h):
+def _nv12_to_rgb_bt601(nv12, w, h):
     y = nv12[: w * h].reshape(h, w).astype(np.float32) - 16
     uv = nv12[w * h:].reshape(h // 2, w // 2, 2).astype(np.float32) - 128
     uv = uv.repeat(2, axis=0).repeat(2, axis=1)
     u, v = uv[..., 0], uv[..., 1]
-    r = 1.164 * y + 1.793 * v
-    g = 1.164 * y - 0.213 * u - 0.533 * v
-    b = 1.164 * y + 2.112 * u
+    r = 1.164 * y + 1.596 * v
+    g = 1.164 * y - 0.392 * u - 0.813 * v
+    b = 1.164 * y + 2.017 * u
     return np.clip(np.dstack([r, g, b]), 0, 255)
 
 
 @pytest.mark.parametrize("colour", [(40, 200, 120), (230, 180, 150), (16, 24, 48), (255, 255, 255), (0, 0, 0)])
 def test_nv12_colour_survives(colour):
-    """What a call app gets back (BT.709 NV12 -> RGB) is the colour MirrorCall sent."""
+    """What a call app gets back (BT.601 NV12 -> RGB, like webcams) is the colour MirrorCall sent."""
     frame = solid(mc.WIDTH, mc.HEIGHT, colour)
-    back = _nv12_to_rgb_bt709(rgb_to_nv12(frame), mc.WIDTH, mc.HEIGHT)
+    back = _nv12_to_rgb_bt601(rgb_to_nv12(frame), mc.WIDTH, mc.HEIGHT)
     assert np.abs(back.reshape(-1, 3).mean(axis=0) - colour).max() <= 3
+
+
+def test_matches_opencv_bt601():
+    """Same colours as OpenCV's own BT.601 conversion (what the Windows 10 / OBS route uses)."""
+    import cv2
+
+    rng = np.random.default_rng(2)
+    frame = rng.integers(0, 256, (mc.HEIGHT, mc.WIDTH, 3), dtype=np.uint8)
+    ours = rgb_to_nv12(frame)[: mc.WIDTH * mc.HEIGHT].astype(int)
+    cv = cv2.cvtColor(frame, cv2.COLOR_RGB2YUV_I420).reshape(-1)[: mc.WIDTH * mc.HEIGHT].astype(int)
+    assert np.abs(ours - cv).max() <= 2
 
 
 def test_nv12_layout_and_size():

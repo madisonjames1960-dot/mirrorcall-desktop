@@ -7,8 +7,8 @@
 #include "FrameGenerator.h"
 #include "..\common\mccam_shm.h"
 
-// MirrorCall navy, shown while MirrorCall is not sending (BT.709 Y, U, V for RGB 16, 24, 48).
-static const BYTE WAIT_Y = 37, WAIT_U = 140, WAIT_V = 124;
+// MirrorCall navy, shown while MirrorCall is not sending (BT.601 Y, U, V for RGB 16, 24, 48).
+static const BYTE WAIT_Y = 37, WAIT_U = 140, WAIT_V = 123;
 
 HRESULT FrameGenerator::EnsureRenderTarget(UINT width, UINT height)
 {
@@ -180,11 +180,11 @@ HRESULT FrameGenerator::Generate(IMFSample* sample, REFGUID format, IMFSample** 
 				int c = yRow[x] - 16;
 				int d = uvRow[x & ~1u] - 128;
 				int e = uvRow[(x & ~1u) + 1] - 128;
-				// BT.709 limited range, as MirrorCall sends it
+				// BT.601 limited range, as MirrorCall sends it
 				int c298 = 298 * c + 128;
-				dst[4 * x + 0] = Clamp255((c298 + 541 * d) >> 8);            // B
-				dst[4 * x + 1] = Clamp255((c298 - 55 * d - 136 * e) >> 8);   // G
-				dst[4 * x + 2] = Clamp255((c298 + 459 * e) >> 8);            // R
+				dst[4 * x + 0] = Clamp255((c298 + 516 * d) >> 8);            // B
+				dst[4 * x + 1] = Clamp255((c298 - 100 * d - 208 * e) >> 8);  // G
+				dst[4 * x + 2] = Clamp255((c298 + 409 * e) >> 8);            // R
 				dst[4 * x + 3] = 255;
 			}
 		}

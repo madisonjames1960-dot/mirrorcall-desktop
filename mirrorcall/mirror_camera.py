@@ -76,20 +76,21 @@ def camera_dir() -> Path:
     return Path(__file__).resolve().parent.parent / "camera" / "bin"
 
 
-# BT.709, limited range (16-235): what apps assume for HD pictures, and what the Windows 11
-# camera declares (camera/mf/MediaStream.cpp). Rows: Y, U, V from R, G, B.
-_BT709 = np.array([[0.1826, 0.6142, 0.0620],
-                   [-0.1006, -0.3386, 0.4392],
-                   [0.4392, -0.3989, -0.0403]], dtype=np.float32)
-_BT709_OFFSET = np.array([16.0, 128.0, 128.0], dtype=np.float32)
+# BT.601, limited range (16-235), like real webcams (USB cameras use BT.601 colours at every size).
+# The Windows 11 camera declares it (camera/mf/MediaStream.cpp), so Media Foundation apps decode it
+# right, and DirectShow apps (which assume BT.601) do too. Rows: Y, U, V from R, G, B.
+_BT601 = np.array([[0.2568, 0.5041, 0.0979],
+                   [-0.1482, -0.2910, 0.4392],
+                   [0.4392, -0.3678, -0.0714]], dtype=np.float32)
+_OFFSET = np.array([16.0, 128.0, 128.0], dtype=np.float32)
 
 
 def rgb_to_nv12(rgb: np.ndarray) -> np.ndarray:
-    """RGB (h, w, 3) uint8 -> NV12 (BT.709 limited range) as a flat uint8 array of w*h*3/2 bytes."""
+    """RGB (h, w, 3) uint8 -> NV12 (BT.601 limited range) as a flat uint8 array of w*h*3/2 bytes."""
     import cv2
 
     h, w = rgb.shape[:2]
-    m = np.hstack([_BT709, _BT709_OFFSET[:, None]])
+    m = np.hstack([_BT601, _OFFSET[:, None]])
     yuv = cv2.transform(np.ascontiguousarray(rgb), m)          # rounds and clips to uint8
     out = np.empty(w * h * 3 // 2, dtype=np.uint8)
     out[: w * h] = yuv[..., 0].reshape(-1)
