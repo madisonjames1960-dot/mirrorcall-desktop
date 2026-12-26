@@ -10,6 +10,10 @@ on:
         description: "Only build and test MirrorCall Camera (skip the installer)"
         type: boolean
         default: false
+      publish_camera:
+        description: "Publish the MirrorCall Camera helper as its own download (camera-v1.0.0, never the app's latest release)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write   # publish the GitHub Release (main only) that MirrorCall's built-in updates read
@@ -265,6 +269,33 @@ jobs:
             camlink-e2e-*.json
             helper-install.log
           retention-days: 14
+
+  camera-release:
+    name: Publish MirrorCall Camera helper download
+    needs: helper-test
+    if: ${{ inputs.publish_camera }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v6
+        with:
+          name: MirrorCall-Camera-Setup
+          path: helper-setup
+      - name: Publish as a pre-release (so the desktop app's updates never pick it up)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -e
+          ls -la helper-setup
+          f=$(ls helper-setup/MirrorCall-Camera-Setup-*.exe)
+          v=$(basename "$f" .exe); v=${v#MirrorCall-Camera-Setup-}
+          if gh release view "camera-v$v" >/dev/null 2>&1; then echo "camera-v$v already exists"; exit 1; fi
+          sha256sum "$f"
+          gh release create "camera-v$v" "$f" --prerelease --latest=false --target ${{ github.sha }} \
+            --title "MirrorCall Camera $v (helper for mirrorcall.site)" \
+            --notes "Small Windows helper that adds the camera \"MirrorCall Camera\" for call apps. The studio on mirrorcall.site sends your look into it. Not the MirrorCall desktop app."
+          test "$(gh api repos/$GH_REPO/releases/latest --jq .tag_name)" != "camera-v$v"
+          gh release view "camera-v$v" --json assets --jq '.assets[].name'
 
   build:
     needs: camera-build
