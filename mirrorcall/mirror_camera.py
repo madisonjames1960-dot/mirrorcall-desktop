@@ -76,9 +76,26 @@ def camera_dir() -> Path:
     return Path(__file__).resolve().parent.parent / "camera" / "bin"
 
 
+# BT.709, limited range (16-235): what apps assume for HD pictures, and what the Windows 11
+# camera declares (camera/mf/MediaStream.cpp). Rows: Y, U, V from R, G, B.
+_BT709 = np.array([[0.1826, 0.6142, 0.0620],
+                   [-0.1006, -0.3386, 0.4392],
+                   [0.4392, -0.3989, -0.0403]], dtype=np.float32)
+_BT709_OFFSET = np.array([16.0, 128.0, 128.0], dtype=np.float32)
+
+
 def rgb_to_nv12(rgb: np.ndarray) -> np.ndarray:
-    from .obs_camera import rgb_to_nv12 as conv
-    return conv(rgb)
+    """RGB (h, w, 3) uint8 -> NV12 (BT.709 limited range) as a flat uint8 array of w*h*3/2 bytes."""
+    import cv2
+
+    h, w = rgb.shape[:2]
+    m = np.hstack([_BT709, _BT709_OFFSET[:, None]])
+    yuv = cv2.transform(np.ascontiguousarray(rgb), m)          # rounds and clips to uint8
+    out = np.empty(w * h * 3 // 2, dtype=np.uint8)
+    out[: w * h] = yuv[..., 0].reshape(-1)
+    uv = cv2.resize(yuv[..., 1:], (w // 2, h // 2), interpolation=cv2.INTER_AREA)  # average 2x2
+    out[w * h:] = uv.reshape(-1)                              # interleaved U, V
+    return out
 
 
 def waiting_picture(width: int = WIDTH, height: int = HEIGHT) -> np.ndarray:

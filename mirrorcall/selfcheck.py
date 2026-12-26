@@ -170,7 +170,7 @@ def _check_virtual_camera() -> str:
         cam.stop()
 
 
-def _find_colour(colour_rgb, apis, seconds_each: float = 6.0, indexes=range(8)) -> list:
+def _find_colour(colour_rgb, apis, seconds_each: float = 6.0, indexes=range(8), tolerance: int = 25) -> list:
     """Open cameras like call apps do and return [(api name, index, mean colour)] for every camera
     that shows the given colour."""
     import cv2
@@ -189,7 +189,7 @@ def _find_colour(colour_rgb, apis, seconds_each: float = 6.0, indexes=range(8)) 
                     ok, img = cap.read()
                     if ok and img is not None and img.size:
                         mean_rgb = img.reshape(-1, 3).mean(axis=0)[::-1]
-                        if np.abs(mean_rgb - colour_rgb).max() <= 25:
+                        if np.abs(mean_rgb - colour_rgb).max() <= tolerance:
                             found.append((api_name, index, tuple(int(c) for c in mean_rgb),
                                           f"{img.shape[1]}x{img.shape[0]}"))
                             break
@@ -232,9 +232,13 @@ def _check_mirrorcall_camera() -> str:
         apis = [("DirectShow", cv2.CAP_DSHOW)]
         if cam.backend == "mf":
             apis.append(("Media Foundation", cv2.CAP_MSMF))
-        found = _find_colour(colour_rgb, apis)
+        found = _find_colour(colour_rgb, apis, tolerance=12)   # 12: colours must come out right
         if not found:
             raise RuntimeError(f"No camera showed MirrorCall Camera's picture ({cam.backend})")
+        missing = [a for a, _ in apis if a not in {f[0] for f in found}]
+        if missing:
+            raise RuntimeError(f"MirrorCall Camera's picture did not show (or had the wrong colours) through: "
+                               f"{', '.join(missing)}. Seen: {found}")
         kind = "Windows 11 camera" if cam.backend == "mf" else "DirectShow camera (Windows 10)"
         seen = "; ".join(f"{a} camera {i} {size} colour {c}" for a, i, c, size in found)
         used = " (a call app took pictures)" if cam.in_use() or cam.backend == "ds" else ""

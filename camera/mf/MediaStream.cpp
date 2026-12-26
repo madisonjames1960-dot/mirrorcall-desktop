@@ -38,6 +38,11 @@ HRESULT MediaStream::Initialize(IMFMediaSource* source, int index)
 	MFSetAttributeRatio(nv12Type.get(), MF_MT_FRAME_RATE, NUM_FPS, 1);
 	nv12Type->SetUINT32(MF_MT_AVG_BITRATE, (uint32_t)(NUM_IMAGE_COLS * NUM_IMAGE_ROWS * 12 * NUM_FPS));
 	MFSetAttributeRatio(nv12Type.get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
+	// MirrorCall sends BT.709 limited range (mirrorcall/mirror_camera.py rgb_to_nv12)
+	nv12Type->SetUINT32(MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT709);
+	nv12Type->SetUINT32(MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_16_235);
+	nv12Type->SetUINT32(MF_MT_VIDEO_PRIMARIES, MFVideoPrimaries_BT709);
+	nv12Type->SetUINT32(MF_MT_TRANSFER_FUNCTION, MFVideoTransFunc_709);
 	types[0] = nv12Type.detach();
 
 	wil::com_ptr_nothrow<IMFMediaType> rgbType;

@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 from mirrorcall import mirror_camera as mc
-from mirrorcall.obs_camera import rgb_to_nv12
+from mirrorcall.mirror_camera import rgb_to_nv12
 from mirrorcall.video_out import VirtualCamera
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -64,14 +64,31 @@ def test_shared_picture_refuses_wrong_size():
         mc.SharedPicture(bytearray(100))
 
 
-def test_nv12_colour_survives():
-    """What a call app gets back (NV12 -> RGB) is the colour MirrorCall sent."""
-    import cv2
+def _nv12_to_rgb_bt709(nv12, w, h):
+    y = nv12[: w * h].reshape(h, w).astype(np.float32) - 16
+    uv = nv12[w * h:].reshape(h // 2, w // 2, 2).astype(np.float32) - 128
+    uv = uv.repeat(2, axis=0).repeat(2, axis=1)
+    u, v = uv[..., 0], uv[..., 1]
+    r = 1.164 * y + 1.793 * v
+    g = 1.164 * y - 0.213 * u - 0.533 * v
+    b = 1.164 * y + 2.112 * u
+    return np.clip(np.dstack([r, g, b]), 0, 255)
 
-    frame = solid(mc.WIDTH, mc.HEIGHT, (40, 200, 120))
-    nv12 = rgb_to_nv12(frame).reshape(mc.HEIGHT * 3 // 2, mc.WIDTH)
-    back = cv2.cvtColor(nv12, cv2.COLOR_YUV2RGB_NV12)
-    assert np.abs(back.reshape(-1, 3).mean(axis=0) - (40, 200, 120)).max() <= 3
+
+@pytest.mark.parametrize("colour", [(40, 200, 120), (230, 180, 150), (16, 24, 48), (255, 255, 255), (0, 0, 0)])
+def test_nv12_colour_survives(colour):
+    """What a call app gets back (BT.709 NV12 -> RGB) is the colour MirrorCall sent."""
+    frame = solid(mc.WIDTH, mc.HEIGHT, colour)
+    back = _nv12_to_rgb_bt709(rgb_to_nv12(frame), mc.WIDTH, mc.HEIGHT)
+    assert np.abs(back.reshape(-1, 3).mean(axis=0) - colour).max() <= 3
+
+
+def test_nv12_layout_and_size():
+    rng = np.random.default_rng(1)
+    frame = rng.integers(0, 256, (mc.HEIGHT, mc.WIDTH, 3), dtype=np.uint8)
+    out = rgb_to_nv12(frame)
+    assert out.dtype == np.uint8 and out.size == mc.WIDTH * mc.HEIGHT * 3 // 2
+    assert 16 <= out[: mc.WIDTH * mc.HEIGHT].min() and out[: mc.WIDTH * mc.HEIGHT].max() <= 235
 
 
 def test_waiting_picture_is_camera_sized():
