@@ -32,7 +32,8 @@ jobs:
           sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
           python -m pip install --upgrade pip
           pip install torch==2.5.1 torchaudio==2.5.1 --index-url https://download.pytorch.org/whl/cpu
-          grep -viE '^(torch|torchaudio)([=<> ]|$)' "$RUNNER_TEMP/MeanVC2/requirements.txt" > "$RUNNER_TEMP/req.txt"
+          grep -viE '^(torch|torchaudio|fairseq)([=<> ]|$)' "$RUNNER_TEMP/MeanVC2/requirements.txt" > "$RUNNER_TEMP/req.txt"
+          echo "fairseq is imported in:"; grep -rln "fairseq" "$RUNNER_TEMP/MeanVC2/src" "$RUNNER_TEMP/MeanVC2/runtime" "$RUNNER_TEMP/MeanVC2/preprocess" || true
           pip install -r "$RUNNER_TEMP/req.txt"
       - name: Download models
         working-directory: ${{ runner.temp }}/MeanVC2
