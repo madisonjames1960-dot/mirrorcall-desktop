@@ -20,3 +20,5 @@ camera/ds/Win32/
 camera/ds/src/*/x64/
 camera/ds/src/*/Win32/
 camera/ds/dist/
+camera/helper/bin/
+camera/helper/obj/

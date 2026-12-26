@@ -99,6 +99,26 @@ begin
   Result := not ObsInstalled();
 end;
 
+// The separate MirrorCall Camera helper (for mirrorcall.site) uses the same camera parts. If it is
+// still installed after this uninstall, register its copy again so its camera keeps working.
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  Dir: String;
+  Code: Integer;
+begin
+  if CurUninstallStep <> usPostUninstall then exit;
+  Dir := ExpandConstant('{commonpf64}\MirrorCall Camera');
+  if IsWin11() then begin
+    if FileExists(Dir + '\MirrorCallCameraMF.dll') then
+      Exec(ExpandConstant('{sys}\regsvr32.exe'), '/s "' + Dir + '\MirrorCallCameraMF.dll"', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  end else begin
+    if FileExists(Dir + '\MirrorCallCamera64.dll') then
+      Exec(ExpandConstant('{sys}\regsvr32.exe'), '/s "' + Dir + '\MirrorCallCamera64.dll"', '', SW_HIDE, ewWaitUntilTerminated, Code);
+    if FileExists(Dir + '\MirrorCallCamera32.dll') then
+      Exec(ExpandConstant('{syswow64}\regsvr32.exe'), '/s "' + Dir + '\MirrorCallCamera32.dll"', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  end;
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if (CurStep = ssPostInstall) and (not ObsInstalled()) then

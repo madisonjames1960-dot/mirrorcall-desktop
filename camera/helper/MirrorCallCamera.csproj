@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- MirrorCall Camera helper: lets mirrorcall.site send its live look into "MirrorCall Camera".
+       .NET Framework 4.8 is part of Windows 10 (1903+) and 11, so nothing else needs installing. -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <PlatformTarget>x64</PlatformTarget>
+    <UseWindowsForms>true</UseWindowsForms>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <AssemblyName>MirrorCallCamera</AssemblyName>
+    <RootNamespace>MirrorCallCamera</RootNamespace>
+    <Version>1.0.0</Version>
+    <Company>MirrorCall</Company>
+    <Product>MirrorCall Camera</Product>
+    <Description>MirrorCall Camera helper</Description>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+    <Reference Include="System.Web.Extensions" />
+  </ItemGroup>
+</Project>

@@ -135,6 +135,125 @@ jobs:
             camera-frame-*.png
           retention-days: 14
 
+  helper-build:
+    name: Build MirrorCall Camera helper (for mirrorcall.site)
+    needs: camera-build
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v6
+        with:
+          name: MirrorCall-Camera
+          path: camera/bin
+      - name: Build the helper program (.NET Framework 4.8, part of Windows)
+        run: |
+          dotnet build camera/helper/MirrorCallCamera.csproj -c Release -nologo
+          if ($LASTEXITCODE -ne 0) { throw "Helper build failed" }
+          Get-ChildItem camera/helper/bin/Release/net48 | Format-Table Name, Length
+      - name: Make MirrorCall-Camera-Setup.exe
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress; }
+          & $iscc /Q "/DAppVersion=1.0.0" camera\helper\installer.iss
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed" }
+          Get-ChildItem Output | ForEach-Object { "{0}  {1:N0} KB  {2}" -f $_.Name, ($_.Length / 1KB), (Get-FileHash $_.FullName -Algorithm SHA256).Hash }
+      - uses: actions/upload-artifact@v6
+        with:
+          name: MirrorCall-Camera-Setup
+          path: Output/MirrorCall-Camera-Setup-*.exe
+          retention-days: 30
+          compression-level: 0
+
+  helper-test:
+    name: Test MirrorCall Camera helper (${{ matrix.os }})
+    needs: helper-build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v6
+        with:
+          name: MirrorCall-Camera-Setup
+          path: helper-setup
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Install packages
+        run: python -m pip install numpy==1.26.4 opencv-contrib-python==4.10.0.84
+      - name: Install the helper like a customer (silent) and check what it set up
+        run: |
+          $build = [System.Environment]::OSVersion.Version.Build
+          "Windows build $build"
+          if ($build -ge 22000) {
+            # A build machine has no camera privacy choice yet; a normal PC allows desktop apps.
+            foreach ($root in "HKLM:", "HKCU:") {
+              $k = "$root\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\webcam"
+              New-Item "$k\NonPackaged" -Force | Out-Null
+              Set-ItemProperty $k -Name Value -Value "Allow"
+              Set-ItemProperty "$k\NonPackaged" -Name Value -Value "Allow"
+            }
+            Start-Service FrameServer, FrameServerMonitor -ErrorAction Continue
+          }
+          $setup = (Get-ChildItem helper-setup\MirrorCall-Camera-Setup-*.exe).FullName
+          $p = Start-Process $setup -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/LOG=helper-install.log" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content helper-install.log -Tail 40; throw "Install failed (exit $($p.ExitCode))" }
+          $app = "$env:ProgramFiles\MirrorCall Camera"
+          Get-ChildItem $app | Format-Table Name, Length
+          $mf = "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Classes\CLSID\{B1EDE089-AB36-482A-B84A-A3878F4B12DA}\InprocServer32"
+          $ds = "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Classes\CLSID\{BF65FF50-CD9C-499A-87DA-11F887034A6B}\InprocServer32"
+          if ($build -ge 22000) { if ((Get-ItemProperty $mf)."(default)" -ne "$app\MirrorCallCameraMF.dll") { throw "Windows 11 camera part not registered" } }
+          else { if ((Get-ItemProperty $ds)."(default)" -ne "$app\MirrorCallCamera64.dll") { throw "Windows 10 camera part not registered" } }
+          if (-not (Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run" -Name "MirrorCall Camera" -ErrorAction SilentlyContinue)) { throw "Start with Windows not set" }
+          if (-not (Test-Path "Registry::HKEY_CLASSES_ROOT\mirrorcall-camera\shell\open\command")) { throw "Website start link not set" }
+          "Installed: camera part registered, starts with Windows, website start link set"
+          # The installer starts it; start it again to be sure (a second copy exits at once).
+          Start-Process "$app\MirrorCallCamera.exe"
+          Start-Sleep 6
+          $procs = @(Get-Process MirrorCallCamera -ErrorAction SilentlyContinue)
+          "Helper copies running: $($procs.Count)"
+          if ($procs.Count -ne 1) { throw "Expected exactly one helper running" }
+          Get-Content "$env:LOCALAPPDATA\MirrorCall Camera\helper.log" -ErrorAction SilentlyContinue
+      - name: Test the link from the website and the camera
+        run: |
+          python tools/helper_test.py helper-test-${{ matrix.os }}.json
+          $code = $LASTEXITCODE
+          "== helper log"; Get-Content "$env:LOCALAPPDATA\MirrorCall Camera\helper.log" -ErrorAction SilentlyContinue
+          if ($code -ne 0) { throw "Helper test failed" }
+      - name: Uninstall and check everything is removed
+        if: always()
+        run: |
+          $u = "$env:ProgramFiles\MirrorCall Camera\unins000.exe"
+          if (-not (Test-Path $u)) { "not installed"; exit 0 }
+          $p = Start-Process $u -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait -PassThru
+          Start-Sleep 3
+          if (Get-Process MirrorCallCamera -ErrorAction SilentlyContinue) { throw "Helper still running after uninstall" }
+          if (Test-Path "$env:ProgramFiles\MirrorCall Camera\MirrorCallCamera.exe") { throw "Helper program left behind" }
+          $left = @("{B1EDE089-AB36-482A-B84A-A3878F4B12DA}", "{BF65FF50-CD9C-499A-87DA-11F887034A6B}") | Where-Object {
+            (Test-Path "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Classes\CLSID\$_") -or (Test-Path "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Classes\CLSID\$_") }
+          if ($left) { throw "Camera still registered: $left" }
+          if (Test-Path "Registry::HKEY_CLASSES_ROOT\mirrorcall-camera") { throw "Website start link left behind" }
+          if (Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run" -Name "MirrorCall Camera" -ErrorAction SilentlyContinue) { throw "Start with Windows left behind" }
+          "Uninstalled cleanly (exit $($p.ExitCode))"
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: helper-test-${{ matrix.os }}
+          path: |
+            helper-test-*.json
+            helper-install.log
+          retention-days: 14
+
   build:
     needs: camera-build
     if: ${{ !inputs.camera_only }}
