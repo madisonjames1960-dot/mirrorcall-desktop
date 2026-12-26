@@ -1,0 +1,9 @@
+date: Sat Dec 26 16:25:03 UTC 2026
+cpu: 4 cores,  AMD EPYC 9V45 96-Core Processor
+torch 2.5.1+cpu threads 2
+total 8
+drwxr-xr-x 2 runner runner 4096 Dec 26 16:25 .
+drwxr-xr-x 4 runner runner 4096 Dec 26 16:25 ..
+streaming 40ms rc=1 seconds=2.258762636 audio_s=
+streaming 120ms rc=1 seconds=2.204450887 audio_s=
+streaming 40ms 1-thread rc=1 seconds=2.223776722 audio_s=

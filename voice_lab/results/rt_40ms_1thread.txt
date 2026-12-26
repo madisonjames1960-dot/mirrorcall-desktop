@@ -1,0 +1,43 @@
+/home/runner/work/_temp/MeanVC2/runtime/src/speaker.py:172: FutureWarning: You are using `torch.load` with `weights_only=False` (the current default value), which uses the default pickle module implicitly. It is possible to construct malicious pickle data which will execute arbitrary code during unpickling (See https://github.com/pytorch/pytorch/blob/main/SECURITY.md#untrusted-models for more details). In a future release, the default value for `weights_only` will be flipped to `True`. This limits the functions that could be executed during unpickling. Arbitrary objects will no longer be allowed to be loaded via this mode unless they are explicitly allowlisted by the user via `torch.serialization.add_safe_globals`. We recommend you start setting `weights_only=True` for any use case where you don't have full control of the loaded file. Please open an issue on GitHub for any issues related to this experimental feature.
+  cfg_dict = torch.load(config_path, map_location='cpu')
+==================================================
+MeanVC Real-Time Streaming Voice Conversion
+==================================================
+  Device:     cpu
+  Model:      40ms (/home/runner/work/_temp/MeanVC2/src/config/config_40ms_40ms.json)
+  Target spk: test_audio/common_voice_en_10119832.wav
+  Mode:       file
+==================================================
+[Init] Loading ASR encoder (JIT)...
+[Init] Loading VC model...
+[VC] Total parameters: 17,748,688
+[Init] Loading vocoder...
+[Init] Loading speaker model...
+Traceback (most recent call last):
+  File "/home/runner/work/_temp/MeanVC2/runtime/run_rt.py", line 565, in <module>
+    main()
+  File "/home/runner/work/_temp/MeanVC2/runtime/run_rt.py", line 553, in main
+    vc = VCRunner(target_wav=args.target_spk, device=args.device, model=args.model)
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/runner/work/_temp/MeanVC2/runtime/run_rt.py", line 116, in __init__
+    self.spk_model = init_speaker_model(SPEAKER_MODEL_PATH, device,
+                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/runner/work/_temp/MeanVC2/runtime/src/speaker.py", line 326, in init_speaker_model
+    model = ECAPA_TDNN_SMALL(
+            ^^^^^^^^^^^^^^^^^
+  File "/home/runner/work/_temp/MeanVC2/runtime/src/speaker.py", line 297, in ECAPA_TDNN_SMALL
+    return ECAPA_TDNN(
+           ^^^^^^^^^^^
+  File "/home/runner/work/_temp/MeanVC2/runtime/src/speaker.py", line 172, in __init__
+    cfg_dict = torch.load(config_path, map_location='cpu')
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/site-packages/torch/serialization.py", line 1319, in load
+    with _open_file_like(f, "rb") as opened_file:
+         ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/site-packages/torch/serialization.py", line 659, in _open_file_like
+    return _open_file(name_or_buffer, mode)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/site-packages/torch/serialization.py", line 640, in __init__
+    super().__init__(open(name, mode))
+                     ^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: '/home/runner/work/_temp/MeanVC2/preprocess/ckpts/wavlm_large_cfg.pt'
