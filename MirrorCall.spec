@@ -23,6 +23,7 @@ a = Analysis(
         "pydantic", "aiofiles", "websockets", "tenacity",       # Full Look (Decart)
         "mirrorcall.updates", "mirrorcall.uitest", "mirrorcall.ui.updatebar",   # built-in updates + build test
         "mirrorcall.engines.xmax",                              # Full Look (Xmax, hidden Edge page)
+        "mirrorcall.mirror_camera",                             # MirrorCall Camera (no OBS needed)
     ] + collect_submodules("livekit") + collect_submodules("mirrorcall._vendor.decart"),
     excludes=["tkinter", "jax", "jaxlib", "PySide6.QtWebEngineCore",
               "PySide6.QtWebEngineWidgets", "PySide6.Qt3DCore", "PySide6.QtQuick", "PySide6.QtQml"],

@@ -1,8 +1,9 @@
 ; MirrorCall Windows installer (Inno Setup 6).
 ; Built automatically by GitHub Actions (.github/workflows/build-windows.yml):
 ;   ISCC.exe /DAppVersion=0.1.0 /DObsInstaller=path\to\OBS-Studio-x.y.z-Windows-x64-Installer.exe installer.iss
-; The customer needs nothing else: Python is inside MirrorCall.exe, and OBS Studio (for the
-; virtual camera) is installed silently if it is not already on the PC.
+; The customer needs nothing else: Python is inside MirrorCall.exe, and the camera parts for
+; "MirrorCall Camera" are in camera\ (see camera\README.md). OBS Studio is still installed silently
+; if it is missing, so call apps already set to "OBS Virtual Camera" keep working.
 
 #ifndef AppVersion
   #define AppVersion "0.1.0"
@@ -43,6 +44,17 @@ CloseApplications=yes
 [Files]
 Source: "dist\MirrorCall\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
 Source: "LICENSES.md"; DestDir: "{app}"; Flags: ignoreversion
+; MirrorCall Camera. Windows 11: the Windows 11 virtual camera part is registered (Windows' camera
+; service loads it). Windows 10: the DirectShow camera parts (64-bit and 32-bit apps) are registered.
+; Every file is copied on every PC; only the one that fits this Windows is registered. Uninstall
+; unregisters them. A part that a call app still has open is replaced after the next restart.
+Source: "camera\bin\MirrorCallCameraMF.dll"; DestDir: "{app}\camera"; Flags: ignoreversion restartreplace uninsrestartdelete regserver noregerror; Check: IsWin11
+Source: "camera\bin\MirrorCallCameraMF.dll"; DestDir: "{app}\camera"; Flags: ignoreversion restartreplace uninsrestartdelete; Check: not IsWin11
+Source: "camera\bin\MirrorCallCamera64.dll"; DestDir: "{app}\camera"; Flags: ignoreversion restartreplace uninsrestartdelete regserver noregerror; Check: not IsWin11
+Source: "camera\bin\MirrorCallCamera64.dll"; DestDir: "{app}\camera"; Flags: ignoreversion restartreplace uninsrestartdelete; Check: IsWin11
+Source: "camera\bin\MirrorCallCamera32.dll"; DestDir: "{app}\camera"; Flags: ignoreversion restartreplace uninsrestartdelete regserver noregerror 32bit; Check: not IsWin11
+Source: "camera\bin\MirrorCallCamera32.dll"; DestDir: "{app}\camera"; Flags: ignoreversion restartreplace uninsrestartdelete 32bit; Check: IsWin11
+Source: "camera\README.md"; DestDir: "{app}\camera"; Flags: ignoreversion
 ; OBS Studio installer: copied to a temporary folder only if OBS is missing, deleted afterwards.
 Source: "{#ObsInstaller}"; DestDir: "{tmp}"; DestName: "obs-setup.exe"; Flags: deleteafterinstall; Check: NeedsObs
 
@@ -62,6 +74,15 @@ Filename: "{app}\MirrorCall.exe"; Description: "Start MirrorCall"; Flags: nowait
 Filename: "{app}\MirrorCall.exe"; Flags: nowait runasoriginaluser; Check: RelaunchAfterUpdate
 
 [Code]
+// Windows 11 is build 22000 or newer: it has the Windows 11 virtual camera feature.
+function IsWin11(): Boolean;
+var
+  V: TWindowsVersion;
+begin
+  GetWindowsVersionEx(V);
+  Result := (V.Major > 10) or ((V.Major = 10) and (V.Build >= 22000));
+end;
+
 function ObsInstalled(): Boolean;
 begin
   Result := RegKeyExists(HKLM64, 'SOFTWARE\OBS Studio')

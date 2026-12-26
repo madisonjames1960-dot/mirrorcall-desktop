@@ -29,3 +29,6 @@ years from distribution, at no more than the cost of providing it: contact https
 
 Full Look itself runs on the chosen platform's servers (Xmax or Decart) under that platform's own terms of
 service, paid per second from the user's own account there.
+
+| MirrorCall Camera, Windows 11 part (`camera/mf`, based on VCamSample by Simon Mourier) | MIT | Licence file in `camera/mf/LICENSE`. Changed for MirrorCall: name, ID, picture from MirrorCall instead of a test pattern |
+| MirrorCall Camera, Windows 10 part (`camera/ds`, based on softcam by tshino, with Microsoft's DirectShow base classes) | MIT | Licence file in `camera/ds/LICENSE`. Changed for MirrorCall: name, ID, static runtime |

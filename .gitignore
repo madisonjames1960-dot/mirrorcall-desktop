@@ -11,3 +11,12 @@ obs-installer.exe
 selfcheck-*.json
 install.log
 dump.rdb
+# MirrorCall Camera build output (camera\build.ps1)
+camera/packages/
+camera/mf/x64/
+camera/mf/Win32/
+camera/ds/x64/
+camera/ds/Win32/
+camera/ds/src/*/x64/
+camera/ds/src/*/Win32/
+camera/ds/dist/

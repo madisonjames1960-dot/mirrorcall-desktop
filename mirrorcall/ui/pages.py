@@ -385,7 +385,7 @@ class LivePage(QWidget):
         super().__init__()
         self.st = st
         self.on_change = on_change
-        frame, lay = page_frame("Live Session", "In your call app, pick 'OBS Virtual Camera' as the camera.")
+        frame, lay = page_frame("Live Session", "In your call app, pick 'MirrorCall Camera' as the camera.")
         top = QHBoxLayout()
         self.start_btn = QPushButton("Start session")
         self.start_btn.setObjectName("primary")
@@ -429,7 +429,7 @@ class LivePage(QWidget):
         self.fps_spin.setValue(s.fps)
         self.chk_voice = QCheckBox("Clean up voice (noise gate)")
         self.chk_voice.setChecked(s.voice_processing)
-        self.chk_vcam = QCheckBox("Send to virtual camera (OBS)")
+        self.chk_vcam = QCheckBox("Send to MirrorCall Camera")
         self.chk_vcam.setChecked(s.virtual_camera)
         self.chk_sync = QCheckBox("Keep lips in sync with audio")
         self.chk_sync.setChecked(s.av_sync)
@@ -623,7 +623,7 @@ class SettingsPage(QWidget):
         g5 = QGroupBox("Video calls")
         l5 = QVBoxLayout(g5)
         help_text = label(
-            "<b>Camera:</b> in Zoom, Teams or Meet pick <b>OBS Virtual Camera</b>.<br>"
+            "<b>Camera:</b> in Zoom, Teams, Meet or WhatsApp pick <b>MirrorCall Camera</b>.<br>"
             "<b>Voice (optional):</b> install <a style='color:#8FA8FF' href='https://vb-audio.com/Cable/'>VB-CABLE</a>, "
             "set <i>Send my voice to</i> = <b>CABLE Input</b> in Live Session, and pick <b>CABLE Output</b> as the "
             "microphone in the call app.<br>"

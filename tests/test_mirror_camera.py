@@ -1,0 +1,120 @@
+"""MirrorCall Camera (mirrorcall/mirror_camera.py): the parts that run on any computer.
+The real camera is tested on Windows 10 and 11 by the build (tools/camera_test.py)."""
+import re
+import struct
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from mirrorcall import mirror_camera as mc
+from mirrorcall.obs_camera import rgb_to_nv12
+from mirrorcall.video_out import VirtualCamera
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def solid(w, h, rgb):
+    f = np.zeros((h, w, 3), np.uint8)
+    f[:] = rgb
+    return f
+
+
+def test_python_matches_the_camera_drivers_layout():
+    """The Python writer and the C++ camera part must agree on every number."""
+    hdr = (ROOT / "camera" / "common" / "mccam_shm.h").read_text()
+    defs = dict(re.findall(r"#define (MCCAM_\w+) (\S+)", hdr))
+    assert defs["MCCAM_SHM_NAME"] == 'L"Global\\\\MirrorCallCamera1"'
+    assert mc.SHM_NAME == "Global\\MirrorCallCamera1"
+    assert int(defs["MCCAM_MAGIC"].rstrip("u"), 16) == mc.MAGIC
+    assert int(defs["MCCAM_VERSION"].rstrip("u")) == mc.VERSION
+    assert int(defs["MCCAM_HEADER_SIZE"].rstrip("u")) == mc.HEADER_SIZE
+    assert int(defs["MCCAM_MAX_WIDTH"].rstrip("u")) == mc.MAX_W
+    assert int(defs["MCCAM_MAX_HEIGHT"].rstrip("u")) == mc.MAX_H
+    for field, off in [("seq", mc.OFF_SEQ), ("frame_counter", mc.OFF_COUNTER),
+                       ("writer_tick", mc.OFF_WRITER_TICK), ("reader_tick", mc.OFF_READER_TICK)]:
+        m = re.search(r"//\s+(\d+)\s+uint\d+\s+" + field, hdr)
+        assert m and int(m.group(1)) == off, field
+
+
+def test_shared_picture_writes_complete_nv12_frames():
+    buf = bytearray(mc.SHM_SIZE)
+    pic = mc.SharedPicture(buf)
+    frame = solid(mc.WIDTH, mc.HEIGHT, (40, 200, 120))
+    pic.write(frame, tick_ms=12345)
+    magic, ver, w, h, seq = struct.unpack_from("<IIIII", buf, 0)
+    assert (magic, ver, w, h) == (mc.MAGIC, mc.VERSION, mc.WIDTH, mc.HEIGHT)
+    assert seq % 2 == 0 and seq > 0                      # complete, not "writing"
+    assert struct.unpack_from("<Q", buf, mc.OFF_COUNTER)[0] == 1
+    assert struct.unpack_from("<Q", buf, mc.OFF_WRITER_TICK)[0] == 12345
+    nv12 = rgb_to_nv12(frame)
+    assert bytes(buf[mc.HEADER_SIZE:mc.HEADER_SIZE + nv12.size]) == nv12.tobytes()
+    pic.write(frame, tick_ms=12400)
+    seq2 = struct.unpack_from("<I", buf, mc.OFF_SEQ)[0]
+    assert seq2 % 2 == 0 and seq2 > seq
+    assert struct.unpack_from("<Q", buf, mc.OFF_COUNTER)[0] == 2
+
+
+def test_shared_picture_refuses_wrong_size():
+    pic = mc.SharedPicture(bytearray(mc.SHM_SIZE))
+    with pytest.raises(mc.CameraError):
+        pic.write(solid(640, 360, (0, 0, 0)))
+    with pytest.raises(mc.CameraError):
+        mc.SharedPicture(bytearray(100))
+
+
+def test_nv12_colour_survives():
+    """What a call app gets back (NV12 -> RGB) is the colour MirrorCall sent."""
+    import cv2
+
+    frame = solid(mc.WIDTH, mc.HEIGHT, (40, 200, 120))
+    nv12 = rgb_to_nv12(frame).reshape(mc.HEIGHT * 3 // 2, mc.WIDTH)
+    back = cv2.cvtColor(nv12, cv2.COLOR_YUV2RGB_NV12)
+    assert np.abs(back.reshape(-1, 3).mean(axis=0) - (40, 200, 120)).max() <= 3
+
+
+def test_waiting_picture_is_camera_sized():
+    img = mc.waiting_picture()
+    assert img.shape == (mc.HEIGHT, mc.WIDTH, 3) and img.dtype == np.uint8
+
+
+def test_backend_choice(monkeypatch):
+    monkeypatch.setattr(mc, "windows_build", lambda: 19045)
+    assert mc.backend_for_this_pc() == "ds"      # Windows 10
+    monkeypatch.setattr(mc, "windows_build", lambda: 22631)
+    assert mc.backend_for_this_pc() == "mf"      # Windows 11
+    monkeypatch.setattr(mc, "windows_build", lambda: 0)
+    assert mc.backend_for_this_pc() == ""
+
+
+def test_camera_off_windows_or_without_parts_fails_clearly(tmp_path):
+    if sys.platform == "win32":
+        cam = mc.MirrorCamera(backend="ds", folder=tmp_path)    # empty folder: parts missing
+        assert cam.start() is False and "Reinstall MirrorCall" in cam.error
+    else:
+        cam = mc.MirrorCamera()
+        assert cam.start() is False and "Windows 10 and 11" in cam.error
+    cam.send(solid(640, 360, (0, 0, 0)))   # must not crash when not running
+    assert cam.in_use() is False
+    cam.stop()
+
+
+def test_app_camera_without_any_camera_reports_error(monkeypatch, tmp_path):
+    monkeypatch.setenv("MIRRORCALL_CAMERA_DIR", str(tmp_path))
+    monkeypatch.setattr(mc, "_camera", None)
+    if sys.platform == "win32":
+        import mirrorcall.obs_camera as oc
+        monkeypatch.setattr(oc, "obs_installed", lambda: False)
+    cam = VirtualCamera(1280, 720, 20)
+    assert cam.start() is False
+    assert cam.error
+    cam.send(solid(1280, 720, (0, 0, 0)))
+    cam.stop()
+    mc.shutdown_camera()
+
+
+def test_hr_messages_are_plain():
+    assert "Privacy" in mc._explain_hr(0x80070005)
+    assert "Reinstall" in mc._explain_hr(0x80040154)
+    assert "0x80004005" in mc._explain_hr(0x80004005)

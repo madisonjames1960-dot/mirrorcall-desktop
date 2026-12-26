@@ -5,6 +5,11 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      camera_only:
+        description: "Only build and test MirrorCall Camera (skip the installer)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write   # publish the GitHub Release (main only) that MirrorCall's built-in updates read
@@ -15,7 +20,113 @@ env:
   PYTHON_VERSION: "3.12"
 
 jobs:
+  camera-build:
+    name: Build MirrorCall Camera
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build the camera parts
+        run: ./camera/build.ps1
+      - uses: actions/upload-artifact@v6
+        with:
+          name: MirrorCall-Camera
+          path: camera/bin/*.dll
+          retention-days: 30
+
+  camera-test:
+    name: Test MirrorCall Camera (${{ matrix.os }})
+    needs: camera-build
+    strategy:
+      fail-fast: false
+      matrix:
+        # windows-2025 = Windows 11 family (build 26100): the Windows 11 camera.
+        # windows-2022 = Windows 10 family (build 20348): the DirectShow camera.
+        os: [windows-2025, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v6
+        with:
+          name: MirrorCall-Camera
+          path: camera-dlls
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Install packages
+        run: python -m pip install numpy==1.26.4 opencv-contrib-python==4.10.0.84
+      - name: Put the camera parts where Windows' camera service can read them, and register them
+        run: |
+          $build = [System.Environment]::OSVersion.Version.Build
+          "Windows build $build"
+          Get-Service FrameServer, FrameServerMonitor -ErrorAction SilentlyContinue | Format-Table Name, Status, StartType
+          $dir = "$env:ProgramFiles\MirrorCallTest\camera"
+          New-Item $dir -ItemType Directory -Force | Out-Null
+          Copy-Item camera-dlls\*.dll $dir -Force
+          if ($build -ge 22000) {
+            $p = Start-Process regsvr32 -ArgumentList "/s", "`"$dir\MirrorCallCameraMF.dll`"" -Wait -PassThru
+            "register Windows 11 camera: exit $($p.ExitCode)"
+          } else {
+            $p = Start-Process "$env:SystemRoot\System32\regsvr32.exe" -ArgumentList "/s", "`"$dir\MirrorCallCamera64.dll`"" -Wait -PassThru
+            "register DirectShow 64-bit: exit $($p.ExitCode)"
+            $q = Start-Process "$env:SystemRoot\SysWOW64\regsvr32.exe" -ArgumentList "/s", "`"$dir\MirrorCallCamera32.dll`"" -Wait -PassThru
+            "register DirectShow 32-bit: exit $($q.ExitCode)"
+            if ($q.ExitCode -ne 0) { throw "32-bit registration failed" }
+          }
+          if ($p.ExitCode -ne 0) { throw "Registration failed" }
+          "MIRRORCALL_CAMERA_DIR=$dir" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Camera test from the source code
+        run: |
+          python tools/camera_test.py camera-test-${{ matrix.os }}.json
+          if ($LASTEXITCODE -ne 0) { throw "MirrorCall Camera test failed" }
+      - name: Camera name as call apps see it (while MirrorCall Camera is on)
+        if: always()
+        run: |
+          choco install ffmpeg -y --no-progress | Out-Null
+          $job = Start-Job { param($d, $root) $env:MIRRORCALL_CAMERA_DIR = $d; Set-Location $root
+            python -c "import time; from mirrorcall import mirror_camera as mc; c = mc.MirrorCamera(); print('start', c.start(), c.error); time.sleep(40); c.stop()" } -ArgumentList $env:MIRRORCALL_CAMERA_DIR, $PWD
+          Start-Sleep 8
+          "== DirectShow cameras (Zoom, Chrome, Discord, Telegram, OBS see these)"
+          ffmpeg -hide_banner -list_devices true -f dshow -i dummy 2>&1 | Select-String "video|MirrorCall" | Out-String
+          "== Windows camera devices (Windows 11 apps and Store apps see these)"
+          Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue | Where-Object { $_.Class -in "Camera", "Image" -or $_.FriendlyName -match "MirrorCall" } | Format-Table Status, Class, FriendlyName, InstanceId -AutoSize | Out-String -Width 300
+          $name = (ffmpeg -hide_banner -list_devices true -f dshow -i dummy 2>&1 | Select-String '"(MirrorCall[^"]*)"' | ForEach-Object { $_.Matches[0].Groups[1].Value } | Select-Object -First 1)
+          if ($name) {
+            ffmpeg -hide_banner -loglevel error -f dshow -i "video=$name" -frames:v 1 -y camera-frame-${{ matrix.os }}.png
+            "Captured one picture from '$name': $((Get-Item camera-frame-${{ matrix.os }}.png -ErrorAction SilentlyContinue).Length) bytes"
+          } else { "MirrorCall Camera not in the DirectShow list" }
+          Receive-Job $job -Wait | Out-String
+      - name: Unregister (like uninstall) and check the camera is gone
+        if: always()
+        run: |
+          $dir = $env:MIRRORCALL_CAMERA_DIR
+          foreach ($f in "MirrorCallCameraMF.dll", "MirrorCallCamera64.dll") {
+            if (Test-Path "$dir\$f") { Start-Process regsvr32 -ArgumentList "/u", "/s", "`"$dir\$f`"" -Wait }
+          }
+          if (Test-Path "$dir\MirrorCallCamera32.dll") { Start-Process "$env:SystemRoot\SysWOW64\regsvr32.exe" -ArgumentList "/u", "/s", "`"$dir\MirrorCallCamera32.dll`"" -Wait }
+          $left = @("{B1EDE089-AB36-482A-B84A-A3878F4B12DA}", "{BF65FF50-CD9C-499A-87DA-11F887034A6B}") | Where-Object {
+            (Test-Path "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Classes\CLSID\$_") -or (Test-Path "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Classes\CLSID\$_") }
+          if ($left) { throw "Registration left behind: $left" }
+          "Unregistered cleanly"
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: camera-test-${{ matrix.os }}
+          path: |
+            camera-test-*.json
+            camera-frame-*.png
+          retention-days: 14
+
   build:
+    needs: camera-build
+    if: ${{ !inputs.camera_only }}
     runs-on: windows-latest
     timeout-minutes: 90
     defaults:
@@ -78,6 +189,11 @@ jobs:
             throw "OBS installer signature is not valid OBS Project signature"
           }
           "SHA256: $((Get-FileHash obs-installer.exe -Algorithm SHA256).Hash)"
+
+      - uses: actions/download-artifact@v6
+        with:
+          name: MirrorCall-Camera
+          path: camera/bin
 
       - name: Make MirrorCall-Setup.exe
         run: |

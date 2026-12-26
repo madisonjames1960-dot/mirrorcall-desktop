@@ -71,6 +71,17 @@ class MainWindow(QMainWindow):
         h.addWidget(right, 1)
         self.settings_page.attach_updates(self.update_bar)
         self.setCentralWidget(root)
+        self._start_camera()
+
+    def _start_camera(self):
+        """Add "MirrorCall Camera" to Windows while MirrorCall is open, so call apps list it even
+        before a session starts (it shows a waiting picture until then)."""
+        if not self.st.settings.virtual_camera:
+            return
+        import threading
+
+        from ..mirror_camera import get_camera
+        threading.Thread(target=get_camera().start, name="mirrorcall-camera-start", daemon=True).start()
 
     def changed(self):
         self.dashboard.refresh()
@@ -81,6 +92,8 @@ class MainWindow(QMainWindow):
         self.studio.shutdown()
         self.st.stop_session()
         self.st.settings.save()
+        from ..mirror_camera import shutdown_camera
+        shutdown_camera()
         e.accept()
 
 

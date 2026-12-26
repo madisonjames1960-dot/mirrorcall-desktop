@@ -1,0 +1,9 @@
+<Project>
+  <!-- MirrorCall: the DirectShow camera is loaded inside call apps (Zoom, Chrome...), so it must not
+       need the Visual C++ runtime installed on the PC. Release builds use the static runtime. -->
+  <ItemDefinitionGroup Condition="'$(Configuration)'=='Release'">
+    <ClCompile>
+      <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
+    </ClCompile>
+  </ItemDefinitionGroup>
+</Project>

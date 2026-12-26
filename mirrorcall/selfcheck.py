@@ -123,7 +123,7 @@ def _check_virtual_camera() -> str:
 
     colour_rgb = (200, 40, 160)
     w, h = 640, 480
-    cam = VirtualCamera(w, h, 30)
+    cam = VirtualCamera(w, h, 30, use_own=False)   # the OBS camera on its own
     if not cam.start():
         raise RuntimeError(cam.error or "virtual camera did not start")
     frame = np.zeros((h, w, 3), dtype=np.uint8)
@@ -164,6 +164,81 @@ def _check_virtual_camera() -> str:
             finally:
                 cap.release()
         raise RuntimeError(f"No camera showed MirrorCall's picture. Cameras seen (index, colour): {seen}")
+    finally:
+        stop.set()
+        feeder.join(timeout=2)
+        cam.stop()
+
+
+def _find_colour(colour_rgb, apis, seconds_each: float = 6.0, indexes=range(8)) -> list:
+    """Open cameras like call apps do and return [(api name, index, mean colour)] for every camera
+    that shows the given colour."""
+    import cv2
+    import numpy as np
+
+    found = []
+    for api_name, api in apis:
+        for index in indexes:
+            cap = cv2.VideoCapture(index, api)
+            if not cap.isOpened():
+                cap.release()
+                continue
+            try:
+                end = time.monotonic() + seconds_each
+                while time.monotonic() < end:
+                    ok, img = cap.read()
+                    if ok and img is not None and img.size:
+                        mean_rgb = img.reshape(-1, 3).mean(axis=0)[::-1]
+                        if np.abs(mean_rgb - colour_rgb).max() <= 25:
+                            found.append((api_name, index, tuple(int(c) for c in mean_rgb),
+                                          f"{img.shape[1]}x{img.shape[0]}"))
+                            break
+                    time.sleep(0.05)
+            finally:
+                cap.release()
+    return found
+
+
+def _check_mirrorcall_camera() -> str:
+    """End-to-end: MirrorCall's own camera. Send a coloured picture, then open cameras the way call
+    apps do (DirectShow like Zoom/Chrome, Media Foundation like Windows 11 and Store apps) and check
+    the same colour comes out. OBS is not used."""
+    import threading
+
+    import cv2
+    import numpy as np
+
+    from . import mirror_camera as mc
+
+    colour_rgb = (40, 200, 120)
+    cam = mc.MirrorCamera()
+    if not cam.start():
+        raise RuntimeError(cam.error or "MirrorCall Camera did not start")
+    frame = np.zeros((mc.HEIGHT, mc.WIDTH, 3), dtype=np.uint8)
+    frame[:] = colour_rgb
+    stop = threading.Event()
+
+    def feed() -> None:
+        while not stop.is_set():
+            cam.send(frame)
+            time.sleep(1 / 30)
+
+    feeder = threading.Thread(target=feed, daemon=True)
+    feeder.start()
+    try:
+        time.sleep(1.0)
+        if sys.platform != "win32":
+            return "pictures sent (read-back test runs on Windows only)"
+        apis = [("DirectShow", cv2.CAP_DSHOW)]
+        if cam.backend == "mf":
+            apis.append(("Media Foundation", cv2.CAP_MSMF))
+        found = _find_colour(colour_rgb, apis)
+        if not found:
+            raise RuntimeError(f"No camera showed MirrorCall Camera's picture ({cam.backend})")
+        kind = "Windows 11 camera" if cam.backend == "mf" else "DirectShow camera (Windows 10)"
+        seen = "; ".join(f"{a} camera {i} {size} colour {c}" for a, i, c, size in found)
+        used = " (a call app took pictures)" if cam.in_use() or cam.backend == "ds" else ""
+        return f"{kind}: {seen}{used}"
     finally:
         stop.set()
         feeder.join(timeout=2)
@@ -266,7 +341,12 @@ def run(out_path: str | None, with_camera: bool = False) -> int:
         "checks": {},
     }
     ok = True
-    checks = CHECKS + ([("virtual_camera", _check_virtual_camera)] if with_camera else [])
+    checks = CHECKS
+    if with_camera:
+        checks = checks + [("mirrorcall_camera", _check_mirrorcall_camera)]
+        from .obs_camera import obs_installed
+        if obs_installed():
+            checks = checks + [("virtual_camera", _check_virtual_camera)]
     for name, fn in checks:
         start = time.perf_counter()
         try:

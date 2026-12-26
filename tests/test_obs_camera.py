@@ -106,7 +106,7 @@ def test_app_camera_reports_clear_error_when_unavailable(monkeypatch):
 
     if sys.platform == "win32":
         monkeypatch.setattr(oc, "obs_installed", lambda: False)
-    cam = VirtualCamera(640, 480, 30)
+    cam = VirtualCamera(640, 480, 30, use_own=False)   # the OBS camera on its own
     assert cam.start() is False
     if sys.platform == "win32":
         assert "OBS Studio is not installed" in cam.error and "Reinstall MirrorCall" in cam.error

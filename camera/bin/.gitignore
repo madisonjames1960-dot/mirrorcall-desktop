@@ -1,0 +1,2 @@
+# Built by camera\build.ps1 (GitHub Actions builds them for every installer)
+*.dll
