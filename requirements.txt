@@ -14,3 +14,4 @@ pydantic==2.14.4  # Full Look: Decart's connector (kept in mirrorcall/_vendor/de
 aiofiles==25.1.0  # Full Look: Decart's connector
 websockets==17.4  # Full Look: Decart's connector
 tenacity==9.2.1  # Full Look: Decart's connector
+imageio-ffmpeg==0.8.2  # Record a video: FFmpeg as its own program (H.264 + AAC MP4). FFmpeg build is GPL, run separately like OBS

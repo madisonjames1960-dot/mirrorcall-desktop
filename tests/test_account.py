@@ -28,6 +28,12 @@ class FakeSite:
         self.used = 0
         self.seen_headers = []
         self.busy_once = False
+        self.elsewhere = False
+        self.starts = []
+        self.prices = {"ok": True, "prices": {"currency": "NGN", "packs": [
+            {"name": "Starter", "minutes": 30, "bonus": 0, "price": 45000},
+            {"name": "Standard", "minutes": 50, "bonus": 10, "price": 90000}], "customRate": 2000, "note": ""},
+            "contact": {"whatsapp": "2348144688722", "telegram": "Brainjr2020"}}
         site = self
 
         class H(BaseHTTPRequestHandler):
@@ -55,6 +61,8 @@ class FakeSite:
 
             def do_GET(self):
                 site.seen_headers.append(dict(self.headers))
+                if self.path.startswith("/api/prices"):
+                    return self._send(200, site.prices) if site.prices else self._send(503, {"ok": False})
                 email = self._user()
                 self._send(200, {"ok": True, "user": self._pub(email) if email else None})
 
@@ -77,13 +85,18 @@ class FakeSite:
                 u = site.users[email]
                 if u["status"] != "approved":
                     return self._send(403, {"ok": False, "error": "Your account is paused. Please message the owner."})
+                if a == "state":
+                    return self._send(200, {"ok": True, "ready": True, "balanceSeconds": u["balance"],
+                                            "liveElsewhere": site.elsewhere})
                 if a == "start":
+                    site.starts.append(b)
                     if site.busy_once and not b.get("takeover"):
                         site.busy_once = False
                         return self._send(409, {"ok": False, "busy": True, "error": "Full Look is already on."})
                     site.live = {"id": "s1", "email": email}
                     return self._send(200, {"ok": True, "sessionId": "s1", "temporaryApiKey": "tk-fake123456",
-                                            "model": "x2.2", "balanceSeconds": u["balance"]})
+                                            "model": "x2.2-flash" if b.get("quality") == "smooth" else "x2.2",
+                                            "balanceSeconds": u["balance"], "warnAtSeconds": [120, 30]})
                 if a == "beat":
                     u["balance"] = max(0, 300 - site.used)
                     return self._send(200, {"ok": True, "stop": u["balance"] <= 0,

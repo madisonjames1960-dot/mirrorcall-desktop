@@ -71,7 +71,9 @@ class PipelineConfig:
     skin_match: bool = True        # Face Swap: neck, arms and hands take the reference photo's skin colour
     disclosure_text: str = "Digital twin"
     disclosure_corner: str = "top-right"
-    background: Optional[np.ndarray] = None   # your own background picture (RGB); None = your real room
+    background: Optional[np.ndarray] = None   # the picture behind you (RGB): your own or a Virtual World
+    background_mode: str = ""                 # room / blur / picture / world ("" = picture if background else room)
+    world_fit: object = None                  # how a Virtual World is framed (worlds.Fit)
 
 
 @dataclass
@@ -121,11 +123,12 @@ class Pipeline:
         self._swap_in = None              # reconnected engine, ready to use
         self._last_good: Optional[np.ndarray] = None
         self._backdrop = Backdrop()
-        self._backdrop.set_image(config.background)
+        self._backdrop.set_mode(*self._bg_args(config.background_mode, config.background, config.world_fit))
         self._bg_in = None                # last picture the background was put behind
         self._bg_out = None
         self._nframe = 0
         self.on_metrics: Optional[Callable[[Optional[tracking.FaceMetrics]], None]] = None
+        self.recorder = None              # Record a video: gets every picture others see (recorder.Recorder)
 
     # ----- control -----
     def start(self) -> None:
@@ -145,6 +148,17 @@ class Pipeline:
     def running(self) -> bool:
         return self._thread is not None and self._thread.is_alive()
 
+    @property
+    def look_showing(self) -> bool:
+        """True once Full Look sends your look back (not the "Connecting" or "Reconnecting" picture)."""
+        eng = self._engine
+        if eng is None or self._engine_name == "hold" or getattr(eng, "name", "") == "hold":
+            return False
+        try:
+            return int(eng.stats.get("frames", 0)) > 0
+        except Exception:
+            return False
+
     def update_params(self, params: EngineParams, smoothing: Optional[float] = None) -> None:
         with self._lock:
             self.cfg.params = params
@@ -152,10 +166,20 @@ class Pipeline:
                 self.cfg.smoothing = smoothing
                 self._filter.min_cutoff, self._filter.beta = smoothing_to_params(smoothing)
 
+    @staticmethod
+    def _bg_args(mode, image, fit):
+        if not mode:
+            mode = "picture" if image is not None else "room"
+        return mode, image, fit
+
     def set_background(self, rgb: Optional[np.ndarray]) -> None:
         """Change the background picture during a call (None = your real room). Shows on the next picture."""
-        self.cfg.background = rgb
-        self._backdrop.set_image(rgb)
+        self.set_backdrop("picture" if rgb is not None else "room", rgb)
+
+    def set_backdrop(self, mode: str, image: Optional[np.ndarray] = None, fit=None) -> None:
+        """What is behind you, during a call: room, blur, picture or world. Shows on the next picture."""
+        self.cfg.background, self.cfg.background_mode, self.cfg.world_fit = image, mode, fit
+        self._backdrop.set_mode(*self._bg_args(mode, image, fit))
         self._bg_in = None
 
     def set_audio_latency(self, seconds: float) -> None:
@@ -307,6 +331,9 @@ class Pipeline:
                 send = out
             if send is not None and self._vcam is not None and self._vcam.running:
                 self._vcam.send(send)
+            rec = self.recorder
+            if rec is not None:
+                rec.push(send if send is not None else out)
             with self._lock:
                 self._latest_out = send if send is not None else out
                 self._latest_cam = rgb

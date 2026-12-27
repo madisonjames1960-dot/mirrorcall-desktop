@@ -10,7 +10,8 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QSize, Qt, QTimer
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QGridLayout, QGroupBox, QHBoxLayout,
                                QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPushButton,
                                QScrollArea, QSpinBox, QVBoxLayout, QWidget)
@@ -58,10 +59,13 @@ class DashboardPage(QWidget):
         top.addWidget(self.call.button())
         top.addWidget(label("Starts your twin and copies a call link.", "muted"))
         top.addStretch()
+        self.buy_btn = QPushButton("Buy minutes")
+        self.buy_btn.clicked.connect(self.open_buy)
+        top.addWidget(self.buy_btn)
         lay.addLayout(top)
         grid = QGridLayout()
         grid.setSpacing(12)
-        names = ["Twin", "Photo", "Full Look", "Camera", "Audio", "Virtual camera"]
+        names = ["Twin", "Photo", "Full Look", "Minutes", "Camera", "Audio", "Virtual camera"]
         self.cards = {n: Card(n) for n in names}
         for i, n in enumerate(names):
             grid.addWidget(self.cards[n], i // 3, i % 3)
@@ -85,6 +89,23 @@ class DashboardPage(QWidget):
         c["Photo"].set(prof[3]["name"] if prof else "Add one in Twin Studio", "" if prof else "warn")
         problem = upgrades.full_look_problem(st.settings)
         c["Full Look"].set("Ready" if not problem else "Not set up", "good" if not problem else "warn")
+        from .. import account
+        from ..engines import full_look
+        mins = full_look.uses_account()
+        c["Minutes"].setVisible(mins)
+        self.buy_btn.setVisible(mins)
+        if mins:
+            left = None
+            eng = getattr(p, "_engine", None) if p else None
+            if eng is not None and getattr(eng, "name", "") == "full_look":
+                left = eng.stats.get("minutes_left_s")
+            u = account.cached_user()
+            if left is None and u:
+                left = u.balance_seconds
+            if left is None:
+                c["Minutes"].set("Sign in (Settings)", "warn")
+            else:
+                c["Minutes"].set(account.minutes_text(left), "good" if left > 120 else ("warn" if left > 0 else "bad"))
         c["Camera"].set(f"Camera {st.settings.camera_index}" + ("" if live else " (off)"))
         a = st.audio
         if a and a.running:
@@ -95,6 +116,12 @@ class DashboardPage(QWidget):
             c["Audio"].set("Off" if st.settings.audio_out_device else "Not set", "")
         c["Virtual camera"].set(stats.vcam if stats else "off",
                                 "good" if stats and stats.vcam.startswith("on") else "")
+
+
+    def open_buy(self):
+        from .buy import BuyDialog
+        BuyDialog(self).exec()
+        self.refresh()
 
 
 # ---------------------------------------------------------------- Twin Studio
@@ -182,29 +209,64 @@ class StudioPage(QWidget):
 
 
 
-        # background picture
-        g7 = QGroupBox("Background (optional)")
+        # background: like the website studio (my room, blur, a place, my own picture)
+        from PySide6.QtWidgets import QButtonGroup, QRadioButton
+        g7 = QGroupBox("Background")
         l7 = QHBoxLayout(g7)
         self.bg_view = VideoView("Your real room", 260, 146)
         self.bg_view.setMaximumWidth(320)
         r7 = QVBoxLayout()
-        r7.addWidget(label("A picture behind you. Free. Best: wide, at least 1280 x 720.", "muted"))
+        self.bg_group = QButtonGroup(self)
+        self.bg_radio = {}
+        for mode, text in (("room", "My room"), ("blur", "Blur my room"),
+                           ("world", "A place (beach, office and more)"), ("picture", "My own picture")):
+            rb = QRadioButton(text)
+            self.bg_group.addButton(rb)
+            self.bg_radio[mode] = rb
+            r7.addWidget(rb)
+        from .. import worlds
+        self.world_list = QListWidget()
+        self.world_list.setViewMode(QListWidget.ViewMode.IconMode)
+        self.world_list.setIconSize(QSize(128, 72))
+        self.world_list.setMovement(QListWidget.Movement.Static)
+        self.world_list.setResizeMode(QListWidget.ResizeMode.Adjust)
+        self.world_list.setFixedHeight(200)
+        self.world_list.setSpacing(4)
+        for sc in worlds.scenes():
+            it = QListWidgetItem(sc.title)
+            thumb = sc.thumb or sc.path
+            it.setIcon(QIcon(str(thumb)))
+            it.setData(Qt.ItemDataRole.UserRole, sc.key)
+            self.world_list.addItem(it)
+        self.world_none = label("The places are not in this copy of MirrorCall. Install the newest version.", "muted")
+        r7.addWidget(self.world_list)
+        r7.addWidget(self.world_none)
         brow = QHBoxLayout()
-        bg_pick = QPushButton("Choose background...")
-        bg_pick.clicked.connect(self.choose_background)
+        self.bg_pick = QPushButton("Choose a picture...")
+        self.bg_pick.clicked.connect(self.choose_background)
         self.bg_clear = QPushButton("Use my real room")
         self.bg_clear.clicked.connect(self.clear_background)
-        brow.addWidget(bg_pick)
+        brow.addWidget(self.bg_pick)
         brow.addWidget(self.bg_clear)
         brow.addStretch()
         r7.addLayout(brow)
-        self.bg_msg = label("", "muted")
+        self.bg_msg = label("Free, done on this computer. Best picture: wide, at least 1280 x 720.", "muted")
         r7.addWidget(self.bg_msg)
         r7.addStretch()
-        l7.addWidget(self.bg_view)
-        l7.addLayout(r7)
+        l7.addWidget(self.bg_view, 0, Qt.AlignmentFlag.AlignTop)
+        l7.addLayout(r7, 1)
         lay.addWidget(g7)
-        self.show_background(st.background_image())
+        self._bg_loading = True
+        self.bg_radio[st.background_mode()].setChecked(True)
+        i = next((n for n in range(self.world_list.count())
+                  if self.world_list.item(n).data(Qt.ItemDataRole.UserRole) == st.settings.world_key), 0)
+        if self.world_list.count():
+            self.world_list.setCurrentRow(i)
+        self._bg_loading = False
+        for mode, rb in self.bg_radio.items():
+            rb.toggled.connect(lambda on, m=mode: on and self.background_mode_chosen(m))
+        self.world_list.currentItemChanged.connect(lambda *_: self.world_chosen())
+        self._show_bg_state()
 
         lay.addStretch()
         QVBoxLayout(self).addWidget(frame)
@@ -224,6 +286,62 @@ class StudioPage(QWidget):
         if path:
             self.load_background(path)
 
+    def _push_backdrop(self):
+        """Tell a running call what is behind you now (changes at once)."""
+        p = self.st.pipeline
+        if not p:
+            return
+        mode, img, fit = self.st.background_config()
+        if mode in ("room", "picture") or not hasattr(p, "set_backdrop"):
+            p.set_background(img if mode == "picture" else None)
+        else:
+            p.set_backdrop(mode, img, fit)
+
+    def _show_bg_state(self):
+        mode = self.st.background_mode()
+        has_worlds = self.world_list.count() > 0
+        self.world_list.setVisible(mode == "world" and has_worlds)
+        self.world_none.setVisible(mode == "world" and not has_worlds)
+        self.bg_pick.setVisible(mode == "picture")
+        _, img, _ = self.st.background_config()
+        self.show_background(img if mode in ("picture", "world") else None)
+        if mode == "blur":
+            self.bg_view.clear()
+            self.bg_view.setText("Your room, blurred")
+        self.bg_clear.setEnabled(mode != "room")
+
+    def background_mode_chosen(self, mode: str):
+        if self._bg_loading:
+            return
+        s = self.st.settings
+        if mode == "picture" and not (s.custom_background and self.st.background_image() is not None):
+            from ..background import load_saved
+            if load_saved() is None:                   # no picture yet: ask for one
+                s.background_mode = "picture"
+                s.custom_background = False
+                self._show_bg_state()
+                self.bg_msg.setText("Choose a picture to put behind you.")
+                self.choose_background()
+                return
+        s.background_mode = mode
+        s.custom_background = mode == "picture"
+        s.save()
+        self._push_backdrop()
+        self._show_bg_state()
+        self.bg_msg.setText({"room": "Your real room will show behind you.", "blur": "Your room will be blurred.",
+                             "world": "Pick a place. You'll be placed in it naturally.",
+                             "picture": "Your own picture will show behind you."}[mode])
+
+    def world_chosen(self):
+        it = self.world_list.currentItem()
+        if self._bg_loading or it is None:
+            return
+        self.st.settings.world_key = it.data(Qt.ItemDataRole.UserRole)
+        self.st.settings.save()
+        if self.st.background_mode() == "world":
+            self._push_backdrop()
+            self._show_bg_state()
+
     def load_background(self, path: str):
         from ..background import save_background
         rgb, msg = save_background(path)
@@ -231,20 +349,30 @@ class StudioPage(QWidget):
             self.bg_msg.setText(f"<span style='color:#FF7B7B'>{msg}</span>")
             return
         self.st.settings.custom_background = True
+        self.st.settings.background_mode = "picture"
         self.st.settings.save()
         if self.st.pipeline:
             self.st.pipeline.set_background(rgb)     # changes at once in a running call
+        self._bg_loading = True
+        self.bg_radio["picture"].setChecked(True)
+        self._bg_loading = False
+        self._show_bg_state()
         self.show_background(rgb)
         self.bg_msg.setText(f"<span style='color:#6EE7A8'>{msg}</span>")
 
     def clear_background(self):
         from ..background import remove_saved
-        remove_saved()
+        if self.st.background_mode() == "picture":
+            remove_saved()
         self.st.settings.custom_background = False
+        self.st.settings.background_mode = "room"
         self.st.settings.save()
         if self.st.pipeline:
             self.st.pipeline.set_background(None)
-        self.show_background(None)
+        self._bg_loading = True
+        self.bg_radio["room"].setChecked(True)
+        self._bg_loading = False
+        self._show_bg_state()
         self.bg_msg.setText("Your real room will show behind you.")
 
     def show_background(self, rgb):
@@ -252,7 +380,7 @@ class StudioPage(QWidget):
             self.bg_view.clear_frame()
         else:
             self.bg_view.show_frame(rgb)
-        self.bg_clear.setEnabled(rgb is not None)
+        self.bg_clear.setEnabled(rgb is not None or self.st.background_mode() != "room")
 
     def choose_photo(self):
         path, _ = QFileDialog.getOpenFileName(self, "Choose your photo", str(Path.home()),
@@ -392,11 +520,35 @@ class LivePage(QWidget):
         self.start_btn.clicked.connect(self.toggle)
         self.call = StartCall(st, self, on_change)
         top.addWidget(self.start_btn)
+        self.rec_btn = QPushButton("Record a video")
+        self.rec_btn.clicked.connect(self.toggle_record)
+        top.addWidget(self.rec_btn)
+        self.clean_btn = QPushButton("Clean view")
+        self.clean_btn.setToolTip("Your whole look on the full screen, with nothing else on it")
+        self.clean_btn.clicked.connect(self.open_clean_view)
+        top.addWidget(self.clean_btn)
         self.photo_lbl = label("", "muted")       # which twin photo the session uses
         top.addWidget(self.photo_lbl)
         top.addStretch()
         top.addWidget(self.call.button())
         lay.addLayout(top)
+        # minutes on your MirrorCall account (shown when Full Look uses them)
+        mrow = QHBoxLayout()
+        self.minutes_lbl = label("", "")
+        self.buy_btn = QPushButton("Buy minutes")
+        self.buy_btn.clicked.connect(self.open_buy)
+        mrow.addWidget(self.minutes_lbl, 1)
+        mrow.addWidget(self.buy_btn)
+        lay.addLayout(mrow)
+        self.rec_lbl = label("", "")
+        self.rec_lbl.setOpenExternalLinks(False)
+        self.rec_lbl.linkActivated.connect(self.open_video_link)
+        lay.addWidget(self.rec_lbl)
+        self.recorder = None
+        self._rec_pending = False
+        self._rec_started_session = False
+        self._warned = set()
+        self.clean = None
 
         videos = QHBoxLayout()
         self.twin_view = VideoView("Twin preview", 560, 315)
@@ -443,6 +595,45 @@ class LivePage(QWidget):
         for i, c in enumerate([self.chk_voice, self.chk_vcam, self.chk_sync]):
             gl.addWidget(c, i + 1, 2)
         lay.addWidget(g)
+
+        # the same choices as the website studio and its Record page
+        from .. import look_quality
+        from ..config import RECORD_DELAYS
+        gq = QGroupBox("Look and recording")
+        lq = QGridLayout(gq)
+        self.quality_combo = QComboBox()
+        for q in ("auto", "sharp", "smooth"):
+            self.quality_combo.addItem(look_quality.NAMES[q], q)
+        self.quality_combo.setCurrentIndex(max(0, self.quality_combo.findData(s.look_quality)))
+        self.quality_lbl = label("Video quality")
+        self.shape_combo = QComboBox()
+        self.shape_combo.addItem("Wide (like your camera)", "wide")
+        self.shape_combo.addItem("Tall (for phones, cut from the middle)", "tall")
+        self.shape_combo.setCurrentIndex(max(0, self.shape_combo.findData(s.record_shape)))
+        self.chk_rec_voice = QCheckBox("Record my voice")
+        self.chk_rec_voice.setChecked(s.record_voice)
+        self.delay_combo = QComboBox()
+        for d in RECORD_DELAYS:
+            self.delay_combo.addItem("Match the look by itself" if d < 0 else
+                                     ("No delay" if d == 0 else f"{d / 1000:.1f} seconds"), d)
+        self.delay_combo.setCurrentIndex(max(0, self.delay_combo.findData(s.record_delay_ms)))
+        lq.addWidget(self.quality_lbl, 0, 0)
+        lq.addWidget(self.quality_combo, 0, 1)
+        lq.addWidget(label("Video shape"), 1, 0)
+        lq.addWidget(self.shape_combo, 1, 1)
+        lq.addWidget(self.chk_rec_voice, 2, 1)
+        lq.addWidget(label("If your voice and lips don't match, change this"), 3, 0)
+        lq.addWidget(self.delay_combo, 3, 1)
+        folder = QPushButton("Open my videos")
+        folder.clicked.connect(self.open_videos)
+        lq.addWidget(folder, 1, 2)
+        lq.addWidget(label("Videos are saved in Videos\\MirrorCall, up to 10 minutes each. Minutes count while "
+                           "you record, like a call.", "muted"), 4, 0, 1, 3)
+        lay.addWidget(gq)
+        for w in (self.quality_combo, self.shape_combo, self.delay_combo):
+            w.currentIndexChanged.connect(self.save_options)
+        self.chk_rec_voice.toggled.connect(self.save_options)
+
         lay.addStretch()
         QVBoxLayout(self).addWidget(frame)
         self.layout().setContentsMargins(0, 0, 0, 0)
@@ -493,17 +684,26 @@ class LivePage(QWidget):
         s.voice_processing = self.chk_voice.isChecked()
         s.virtual_camera = self.chk_vcam.isChecked()
         s.av_sync = self.chk_sync.isChecked()
+        if hasattr(self, "quality_combo"):
+            s.look_quality = self.quality_combo.currentData() or "auto"
+            s.record_shape = self.shape_combo.currentData() or "wide"
+            s.record_voice = self.chk_rec_voice.isChecked()
+            d = self.delay_combo.currentData()
+            s.record_delay_ms = -1 if d is None else int(d)
         s.save()
         if self.st.audio:
             self.st.audio.processing = s.voice_processing
 
     def toggle(self):
         if self.st.session_running:
+            self.stop_record()
             self.st.stop_session()
             self.start_btn.setText("Start session")
             self.twin_view.clear_frame()
             self.cam_view.clear_frame()
         else:
+            if not self.prepare_start():
+                return
             msg = self.st.start_session()
             if self.st.pipeline is None:
                 QMessageBox.warning(self, APP_NAME, msg or "Could not start.")
@@ -514,6 +714,140 @@ class LivePage(QWidget):
 
             self.start_btn.setText("Stop session")
         self.on_change()
+
+    # ----- Full Look on your minutes -----
+    def _uses_minutes(self) -> bool:
+        from ..engines import full_look
+        return full_look.uses_account()
+
+    def prepare_start(self) -> bool:
+        """Before Start: your choices for the website session, and a question when the look is on elsewhere."""
+        if not self._uses_minutes():
+            return True
+        from .. import account
+        from ..engines import minutes
+        minutes.OPTIONS["quality"] = self.st.settings.look_quality
+        minutes.OPTIONS["takeover"] = True
+        if self.st.live_elsewhere():
+            r = QMessageBox.question(self, APP_NAME, "Full Look is already on for your account in another window "
+                                     "or on another device.\n\nEnd it there and start here?")
+            if r != QMessageBox.StandardButton.Yes:
+                return False
+        self._warned = set()
+        return True
+
+    def open_buy(self):
+        from .buy import BuyDialog
+        BuyDialog(self).exec()
+
+    def open_clean_view(self):
+        from .cleanview import CleanView
+        if self.st.pipeline is None:
+            QMessageBox.information(self, APP_NAME, "Start your session first. Clean view then shows your look "
+                                    "on the full screen.")
+            return
+        self.clean = CleanView(self.st)
+        self.clean.showFullScreen()
+
+    def _minutes_line(self, p) -> str:
+        from .. import account
+        left = None
+        eng = getattr(p, "_engine", None) if p else None
+        if eng is not None and getattr(eng, "name", "") == "full_look":
+            left = eng.stats.get("minutes_left_s")
+        if left is None:
+            u = account.cached_user()
+            left = u.balance_seconds if u else None
+        if left is None:
+            return "Sign in with your MirrorCall account (Settings) to use your minutes."
+        line = f"Minutes left: <b>{account.minutes_text(left)}</b>"
+        if self.st.session_running:
+            for at in (30, 120):
+                if left <= at and at not in self._warned:
+                    self._warned.add(at)
+            if left <= 30:
+                line += "  <span style='color:#FF7B7B'>Less than 30 seconds left. Buy more to keep going.</span>"
+            elif left <= 120:
+                line += "  <span style='color:#FFC66D'>Less than 2 minutes left.</span>"
+        return line
+
+    # ----- Record a video -----
+    def toggle_record(self):
+        if self.recorder is not None or self._rec_pending:
+            self.stop_record()
+            return
+        if not self.st.session_running:
+            if not self.prepare_start():
+                return
+            msg = self.st.start_session()
+            if self.st.pipeline is None:
+                QMessageBox.warning(self, APP_NAME, msg or "Could not start.")
+                return
+            self._rec_started_session = True
+            self.on_change()
+        self._rec_pending = True                    # starts as soon as your look shows
+        self.rec_lbl.setText("<span style='color:#FFC66D'>Recording starts as soon as your look shows "
+                             "(about 20 seconds).</span>")
+
+    def _begin_record(self):
+        from ..recorder import Recorder, RecordError
+        s = self.st.settings
+        p = self.st.pipeline
+        self._rec_pending = False
+        rec = Recorder((s.output_width, s.output_height), s.fps, shape=s.record_shape, voice=s.record_voice,
+                       mic_device=s.mic_device, delay_ms=s.record_delay_ms,
+                       look_delay_ms=lambda: p.stats.latency_ms, on_limit=self._record_limit)
+        try:
+            rec.start()
+        except RecordError as e:
+            QMessageBox.warning(self, APP_NAME, str(e))
+            return
+        self.recorder = rec
+        p.recorder = rec
+
+    def _record_limit(self):
+        self._limit_hit = True
+
+    def stop_record(self):
+        from PySide6.QtWidgets import QApplication
+        self._rec_pending = False
+        rec, self.recorder = self.recorder, None
+        if self.st.pipeline is not None:
+            self.st.pipeline.recorder = None
+        if rec is None:
+            self.rec_lbl.setText("")
+            return
+        self.rec_lbl.setText("Saving your video...")
+        QApplication.processEvents()
+        path = rec.stop()
+        if path is None:
+            self.rec_lbl.setText(f"<span style='color:#FF7B7B'>{html.escape(rec.error or 'The video was not saved.')}</span>")
+        else:
+            extra = f" <span style='color:#FFC66D'>{html.escape(rec.voice_error)}</span>" if rec.voice_error else ""
+            self.rec_lbl.setText(f"<span style='color:#6EE7A8'>Your video is ready: {html.escape(path.name)}</span> "
+                                 f"&nbsp;<a style='color:#8FA8FF' href='play'>Play</a> &nbsp;"
+                                 f"<a style='color:#8FA8FF' href='folder'>Show in folder</a>{extra}")
+            self.last_video = path
+        if self._rec_started_session:              # Record started the look: it ends with the recording
+            self._rec_started_session = False
+            self.st.stop_session()
+            self.twin_view.clear_frame()
+            self.cam_view.clear_frame()
+        self.on_change()
+
+    def open_video_link(self, what: str):
+        p = getattr(self, "last_video", None)
+        if what == "play" and p:
+            SettingsPage.open_path(p)
+        elif what == "folder" and p:
+            if sys.platform == "win32":
+                subprocess.Popen(["explorer", "/select,", str(p)])
+            else:
+                SettingsPage.open_path(p.parent)
+
+    def open_videos(self):
+        from ..recorder import videos_dir
+        SettingsPage.open_path(videos_dir())
 
     @staticmethod
     def _full_look_status(p) -> str:
@@ -531,6 +865,35 @@ class LivePage(QWidget):
     def tick(self):
         p = self.st.pipeline
         self.start_btn.setText("Stop session" if self.st.session_running else "Start session")
+        mins = self._uses_minutes()
+        for w in (self.minutes_lbl, self.buy_btn, self.quality_lbl, self.quality_combo):
+            w.setVisible(mins)
+        if mins:
+            line = self._minutes_line(p)
+            if self.minutes_lbl.text() != line:
+                self.minutes_lbl.setText(line)
+        self.quality_combo.setEnabled(not self.st.session_running)
+        if self._rec_pending:
+            if p is None or not self.st.session_running:
+                self._rec_pending = False
+                self.rec_lbl.setText("")
+            elif p.look_showing:
+                self._begin_record()
+        rec = self.recorder
+        if rec is not None:
+            if getattr(self, "_limit_hit", False) or not rec.running or not self.st.session_running:
+                self._limit_hit = False
+                self.stop_record()
+            else:
+                t = int(rec.seconds)
+                self.rec_lbl.setText(f"<span style='color:#FF7B7B'>&#9679; REC {t // 60}:{t % 60:02d}</span>"
+                                     "  (up to 10:00, press Stop recording to save)")
+        self.rec_btn.setText("Stop recording" if (rec is not None or self._rec_pending) else "Record a video")
+        name = "danger" if rec is not None else ""
+        if self.rec_btn.objectName() != name:
+            self.rec_btn.setObjectName(name)
+            self.rec_btn.style().unpolish(self.rec_btn)
+            self.rec_btn.style().polish(self.rec_btn)
         prof = self.st.active_profile()
         txt = f"Photo: {prof[3]['name']}" if prof else "No photo yet - add one in Twin Studio"
         if self.photo_lbl.text() != txt:
@@ -582,7 +945,7 @@ class SettingsPage(QWidget):
         g1 = QGroupBox("Privacy and your data")
         l1 = QVBoxLayout(g1)
         l1.addWidget(label("Your photos are encrypted on this computer. During a call, your camera video and "
-                           "photo go to Xmax or Decart to make the picture.", "muted"))
+                           "photo go to the live video service that makes your look.", "muted"))
         row = QHBoxLayout()
         exp = QPushButton("Export active twin...")
         exp.clicked.connect(self.export)
@@ -609,6 +972,9 @@ class SettingsPage(QWidget):
         self.minutes_btn.clicked.connect(self.check_minutes)
         arow.addWidget(self.account_btn)
         arow.addWidget(self.minutes_btn)
+        self.settings_buy = QPushButton("Buy minutes")
+        self.settings_buy.clicked.connect(self.open_buy)
+        arow.addWidget(self.settings_buy)
         arow.addStretch()
         ll.addLayout(arow)
         ll.addWidget(label(self.licence_text(), "muted"))
@@ -727,7 +1093,12 @@ class SettingsPage(QWidget):
         on = account.signed_in()
         self.account_btn.setText("Sign out" if on else "Sign in with my MirrorCall account")
         self.minutes_btn.setVisible(on)
+        self.settings_buy.setVisible(on)
         self.account_lbl.setText(self.account_text())
+
+    def open_buy(self):
+        from .buy import BuyDialog
+        BuyDialog(self).exec()
 
     def account_clicked(self):
         from .. import account

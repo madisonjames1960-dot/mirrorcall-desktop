@@ -9,6 +9,9 @@ twins or settings. Steps (each must give the expected plain-words answer):
   decart   - the same with Decart and a made-up key
   session  - Start session says plainly that Full Look is not ready (the tests did not pass)
   updates  - checking for updates answers without crashing
+  worlds   - Twin Studio offers the 8 Virtual Worlds; picking one, and Blur my room, change the setting
+  buy      - Buy minutes shows the packs; Buy on WhatsApp opens a chat with the pack and price filled in
+  record   - Record a video makes a real MP4 file in Videos\\MirrorCall (FFmpeg works on this PC)
 """
 from __future__ import annotations
 
@@ -141,6 +144,56 @@ def run(out: str | None) -> int:
         step("updates", True, detail)
     except Exception as e:
         step("updates", False, repr(e))
+
+    try:
+        page = w.studio
+        n = page.world_list.count()
+        page.bg_radio["world"].setChecked(True)
+        if n > 1:
+            page.world_list.setCurrentRow(1)
+        app.processEvents()
+        picked = st.settings.background_mode == "world" and st.background_config()[0] == "world"
+        page.bg_radio["blur"].setChecked(True)
+        app.processEvents()
+        blur = st.settings.background_mode == "blur"
+        page.bg_radio["room"].setChecked(True)
+        step("worlds", n == 8 and picked and blur,
+             f"{n} places: {', '.join(page.world_list.item(i).text() for i in range(n))}; picked "
+             f"{st.settings.world_key}: {picked}; blur: {blur}")
+    except Exception as e:
+        step("worlds", False, repr(e))
+
+    try:
+        from . import account
+        from .ui.buy import BuyDialog
+        prices = account.parse_prices({"prices": {"currency": "NGN", "customRate": 2000, "packs": [
+            {"name": "Starter", "minutes": 30, "bonus": 0, "price": 45000},
+            {"name": "Pro", "minutes": 120, "bonus": 30, "price": 150000}]}, "contact": {}})
+        d = BuyDialog(w, prices=prices)
+        opened = []
+        d.open_url, d.copy = opened.append, lambda t: None
+        d.pack_rows[1].wa.click()
+        d.close()
+        step("buy", len(d.pack_rows) == 2 and opened and "Pro%20pack" in opened[0] and "150%2C000" in opened[0],
+             opened[0] if opened else "nothing opened")
+    except Exception as e:
+        step("buy", False, repr(e))
+
+    try:
+        import numpy as np
+        from .recorder import Recorder
+        os.environ.setdefault("MIRRORCALL_VIDEOS", str(Path(os.environ["MIRRORCALL_HOME"]) / "videos"))
+        rec = Recorder((1280, 720), 20, voice=False)
+        rec.start()
+        t0 = time.time()
+        while time.time() - t0 < 2:
+            rec.push(np.full((720, 1280, 3), int((time.time() - t0) * 100), np.uint8))
+            time.sleep(0.05)
+        path = rec.stop()
+        size = path.stat().st_size if path else 0
+        step("record", path is not None and size > 1000, f"{path} ({size} bytes)" if path else rec.error)
+    except Exception as e:
+        step("record", False, repr(e))
 
     full_look.set_platform("xmax")
     w.close()

@@ -105,6 +105,29 @@ class AppState:
             self.settings.save()
         return img
 
+    def background_mode(self) -> str:
+        """room / blur / world / picture."""
+        m = self.settings.background_mode
+        if m in ("blur", "world"):
+            return m
+        return "picture" if self.settings.custom_background else "room"
+
+    def background_config(self):
+        """(mode, picture, framing) for what is behind you; a lost picture or scene falls back to your room."""
+        mode = self.background_mode()
+        if mode == "picture":
+            img = self.background_image()
+            return ("picture", img, None) if img is not None else ("room", None, None)
+        if mode == "world":
+            from .. import worlds
+            from ..background import read_image
+            sc = worlds.scene(self.settings.world_key) or next(iter(worlds.scenes()), None)
+            img = read_image(sc.path) if sc else None
+            if img is None:
+                return "room", None, None
+            return "world", img, worlds.fit_for(sc.key)
+        return mode, None, None
+
     def engine_params(self) -> EngineParams:
         return EngineParams()
 
@@ -119,6 +142,7 @@ class AppState:
             return "Full Look is not ready. " + (upgrades.full_look_problem(self.settings) or "")
         self.stop_session()
         s = self.settings
+        bg_mode, bg_img, bg_fit = self.background_config()
         cfg = PipelineConfig(camera_index=s.camera_index, fps=s.fps,
                              output_size=(s.output_width, s.output_height),
                              virtual_camera=s.virtual_camera, av_sync=s.av_sync,
@@ -126,7 +150,7 @@ class AppState:
                              params=self.engine_params(), smoothing=s.smoothing,
                              skin_match=bool(s.skin_match), disclosure_text=s.disclosure_text,
                              disclosure_corner=s.disclosure_corner,
-                             background=self.background_image())
+                             background=bg_img, background_mode=bg_mode, world_fit=bg_fit)
         self.pipeline = Pipeline(cfg, prof[1], prof[2], engine_name=engine)
         self.audio = AudioRouter(s.mic_device, s.audio_out_device, processing=s.voice_processing,
                                  gate_db=s.noise_gate_db)
@@ -146,6 +170,11 @@ class AppState:
         if self.audio:
             self.audio.stop()
             self.audio = None
+
+    def live_elsewhere(self) -> bool:
+        """Full Look on for this account in a browser or on another PC (only asked for MirrorCall minutes)."""
+        from .. import account
+        return account.live_elsewhere(timeout=8)
 
     @property
     def session_running(self) -> bool:

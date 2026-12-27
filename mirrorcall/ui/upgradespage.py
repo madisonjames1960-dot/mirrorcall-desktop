@@ -36,16 +36,18 @@ class UpgradesPage(QWidget):
         g6 = QGroupBox("Set up")
         l6 = QVBoxLayout(g6)
         prow = QHBoxLayout()
-        prow.addWidget(label("Platform:"))
+        self.platform_title = label("Platform:")
+        prow.addWidget(self.platform_title)
         self.platform_box = QComboBox()
-        self._platform_ids = list(full_look.PLATFORMS)
+        self._platform_ids = self.visible_platforms()
         for pid in self._platform_ids:
             self.platform_box.addItem(full_look.PLATFORMS[pid].title)
         cur = full_look.current_platform()
         self.platform_box.setCurrentIndex(self._platform_ids.index(cur) if cur in self._platform_ids else 0)
         self.platform_box.currentIndexChanged.connect(self.platform_changed)
         prow.addWidget(self.platform_box, 1)
-        prow.addWidget(label("Model:"))
+        self.model_lbl = label("Model:")
+        prow.addWidget(self.model_lbl)
         self.model_box = QComboBox()
         self.model_box.currentIndexChanged.connect(self.model_changed)
         prow.addWidget(self.model_box, 1)
@@ -85,9 +87,8 @@ class UpgradesPage(QWidget):
         self.look_why = label("")                 # ready / not ready yet, in plain words
         l6.addWidget(self.look_why)
         lay.addWidget(g6)
-        lay.addWidget(label("Paid per second, from your MirrorCall minutes or your own Xmax or Decart account. "
-                            "If it drops in a call, MirrorCall holds the last picture and reconnects. "
-                            "Your real face is never shown.", "muted"))
+        self.paid_lbl = label("", "muted")
+        lay.addWidget(self.paid_lbl)
         self._full_testing = None
         self._full_result = None
         self.full_timer = QTimer(self)
@@ -98,6 +99,23 @@ class UpgradesPage(QWidget):
         self.layout().setContentsMargins(0, 0, 0, 0)
         self._fill_models()
         self.refresh()
+
+    @staticmethod
+    def visible_platforms() -> list:
+        """People on a MirrorCall account see only "MirrorCall minutes" (the video service's name stays with
+        the owner, like on the website). Your own Xmax or Decart key stays for those with a MirrorCall key
+        or an own key already saved."""
+        from .. import licence
+        ids = list(full_look.PLATFORMS)
+        own = any(full_look.load_key(platform=p) for p in ids if p != "minutes")
+        try:
+            licence.current()
+            keyed = True
+        except Exception:
+            keyed = False
+        if own or keyed or full_look.current_platform() != "minutes":
+            return ids
+        return ["minutes"]
 
     # ---------- state ----------
     def _fill_models(self) -> None:
@@ -119,6 +137,16 @@ class UpgradesPage(QWidget):
         name = plat.short
         minutes = full_look.uses_account(plat.id)
         has_key = full_look.load_key() is not None
+        self.model_lbl.setVisible(not minutes)
+        self.model_box.setVisible(not minutes)
+        self.platform_box.setVisible(len(self._platform_ids) > 1)
+        self.platform_title.setVisible(len(self._platform_ids) > 1)
+        self.paid_lbl.setText(
+            "Paid from the minutes on your MirrorCall account, per second while your look is on. Pick Sharp or "
+            "Smooth on the Live Session page. " if minutes else
+            "Paid per second, from your MirrorCall minutes or your own Xmax or Decart account. ")
+        self.paid_lbl.setText(self.paid_lbl.text() + "If it drops in a call, MirrorCall holds the last picture and "
+                              "reconnects. Your real face is never shown.")
         if minutes:
             from .. import account
             u = account.cached_user()

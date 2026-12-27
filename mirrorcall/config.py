@@ -8,6 +8,10 @@ from typing import Optional
 
 from .paths import config_file
 
+BACKGROUND_MODES = ("room", "blur", "world", "picture")
+LOOK_QUALITIES = ("auto", "sharp", "smooth")
+RECORD_DELAYS = (-1, 0, 200, 400, 600, 800, 1000)   # ms; -1 = match the look's own delay
+
 
 # settings of the removed Standard / Pro / Cloud Face twin: dropped when an older settings file is read
 OBSOLETE = {"engine", "engine_mode", "show_pro_upgrade", "cloud_mode", "face_swap_only", "expression_gain",
@@ -39,6 +43,16 @@ class Settings:
     disclosure_text: str = "Digital twin"     # wording of the small on-video tag (can't be blank)
     disclosure_corner: str = "top-right"      # where the tag sits: top-right, top-left, bottom-right, bottom-left
     custom_background: bool = False           # put my own background picture behind me (picture kept in the app folder)
+    background_mode: str = ""                 # room / blur / world / picture ("" = from custom_background, older files)
+    world_key: str = "office"                 # which Virtual World (mode "world")
+
+    # Full Look on your MirrorCall minutes (same choices as the website studio)
+    look_quality: str = "auto"                # auto / sharp / smooth
+
+    # Record a video
+    record_voice: bool = True                 # record my microphone with the video
+    record_delay_ms: int = -1                 # voice delay: -1 = match the look's delay by itself
+    record_shape: str = "wide"                # wide (16:9) / tall (9:16, for phones)
 
     # audio processing
     voice_processing: bool = True             # noise gate + gain
@@ -86,6 +100,17 @@ class Settings:
         from .compositor import clean_corner
         self.disclosure_corner = clean_corner(self.disclosure_corner)
         self.custom_background = bool(self.custom_background)
+        if self.background_mode not in BACKGROUND_MODES:
+            self.background_mode = "picture" if self.custom_background else "room"
+        self.custom_background = self.background_mode == "picture"
+        self.world_key = str(self.world_key or "office")[:32]
+        if self.look_quality not in LOOK_QUALITIES:
+            self.look_quality = "auto"
+        self.record_voice = bool(self.record_voice)
+        d = int(self.record_delay_ms) if isinstance(self.record_delay_ms, (int, float)) else -1
+        self.record_delay_ms = d if d in RECORD_DELAYS else -1
+        if self.record_shape not in ("wide", "tall"):
+            self.record_shape = "wide"
         return self
 
     def save(self, path: Optional[Path] = None) -> None:

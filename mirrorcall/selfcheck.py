@@ -111,6 +111,51 @@ def _check_assets() -> str:
     return "bundled files present"
 
 
+def _check_record() -> str:
+    """Record a video: FFmpeg is there and makes a real MP4 (H.264 video + AAC voice)."""
+    import tempfile
+
+    import numpy as np
+
+    from .recorder import Recorder, ffmpeg_exe
+
+    exe = ffmpeg_exe()
+    if not exe or not Path(exe).exists():
+        raise RuntimeError("FFmpeg (for Record a video) is missing")
+
+    class Mic:
+        def __init__(self, cb):
+            self.cb = cb
+
+        def start(self):
+            self.cb(np.zeros((48000, 1), np.int16))
+
+        def stop(self):
+            pass
+
+        def close(self):
+            pass
+    with tempfile.TemporaryDirectory() as d:
+        rec = Recorder((640, 360), 10, voice=True, out_dir=Path(d), mic_factory=Mic, ffmpeg=exe)
+        rec.start()
+        rec.push(np.full((360, 640, 3), 120, np.uint8))
+        time.sleep(1.0)
+        path = rec.stop()
+        if path is None:
+            raise RuntimeError(rec.error or "no video made")
+        size = path.stat().st_size
+    return f"MP4 made ({size} bytes) with {Path(exe).name}"
+
+
+def _check_worlds() -> str:
+    """Virtual Worlds: the scene pictures came with the app (copied from mirrorcall.site at build time)."""
+    from . import worlds
+    found = worlds.scenes()
+    if not found:
+        raise RuntimeError(f"no Virtual Worlds pictures in {worlds.worlds_dir()}")
+    return f"{len(found)} scenes: " + ", ".join(s.key for s in found)
+
+
 def _check_virtual_camera() -> str:
     """End-to-end: write a coloured picture into the OBS Virtual Camera, then open the
     camera like Zoom/Teams would (DirectShow) and check the same colour comes out."""
@@ -348,7 +393,11 @@ CHECKS: list[tuple[str, Callable[[], str]]] = [
     ("xmax_link", _check_xmax_link),
     ("window", _check_window),
     ("licence", _check_licence),
+    ("record", _check_record),
 ]
+# only in the built app (the pictures are copied in by the Windows build): MIRRORCALL_CHECK_WORLDS=1
+if os.environ.get("MIRRORCALL_CHECK_WORLDS") == "1" or getattr(sys, "frozen", False):
+    CHECKS.append(("worlds", _check_worlds))
 
 
 def run(out_path: str | None, with_camera: bool = False) -> int:

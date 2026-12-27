@@ -290,25 +290,33 @@ CONSENT_TEXT = ("I confirm that I am the person in this photo, or I have their w
 class StudioSession:
     """One Full Look session paid from the account's minutes (the website's /api/studio)."""
 
-    def __init__(self, token: Optional[str] = None, root: Optional[Path] = None):
+    def __init__(self, token: Optional[str] = None, root: Optional[Path] = None, quality: str = "sharp",
+                 takeover: bool = True):
         self.token = token or load_token(root)
         if not self.token:
             raise AccountError("Sign in with your MirrorCall account first (Settings).", signed_out=True)
         self.root = root
+        self.quality = "smooth" if quality == "smooth" else "sharp"   # what the website studio sends
+        self.takeover = takeover          # end a look that is on elsewhere (the person said yes before Start)
         self.session_id = ""
         self.temp_key = ""
         self.model = ""
         self.balance = 0
+        self.warn_at = [120, 30]
 
     def start(self) -> None:
+        body = {"action": "start", "consent": True, "quality": self.quality}
         try:
-            j = _request("/api/studio", {"action": "start", "consent": True}, token=self.token)
+            j = _request("/api/studio", body, token=self.token)
         except AccountError as e:
-            if not e.busy:
+            if not e.busy or not self.takeover:
                 raise
-            # The same account is live in a browser or on another PC: this start is the newer choice.
+            # The same account is live in a browser or on another PC, and the person chose to start here.
             log.info("account was live elsewhere; taking over")
-            j = _request("/api/studio", {"action": "start", "consent": True, "takeover": True}, token=self.token)
+            j = _request("/api/studio", dict(body, takeover=True), token=self.token)
+        w = j.get("warnAtSeconds")
+        if isinstance(w, list) and all(isinstance(x, int) for x in w):
+            self.warn_at = sorted(w, reverse=True)[:4]
         self.session_id = str(j.get("sessionId") or "")
         self.temp_key = str(j.get("temporaryApiKey") or "")
         self.model = str(j.get("model") or "x2.2")
@@ -352,3 +360,127 @@ class StudioSession:
         except OSError:
             pass
         return int(j.get("usedSeconds") or 0)
+
+
+def live_elsewhere(root: Optional[Path] = None, timeout: float = 15) -> bool:
+    """True when Full Look is on for this account in a browser or on another PC right now.
+    Unknown (offline, signed out) counts as False: the start itself then says what is wrong."""
+    token = load_token(root)
+    if not token:
+        return False
+    try:
+        j = _request("/api/studio", {"action": "state"}, token=token, timeout=timeout)
+    except AccountError:
+        return False
+    return bool(j.get("liveElsewhere"))
+
+
+# ---------- minute packs and prices (set by the owner on the website; bought by message) ----------
+DEFAULT_CONTACT = {"whatsapp": "2348144688722", "telegram": "Brainjr2020"}
+PRICES_FILE = "prices.json"
+
+
+@dataclass
+class Pack:
+    name: str
+    minutes: int
+    bonus: int
+    price: float
+
+    @property
+    def minutes_label(self) -> str:
+        return f"{self.minutes} minutes + {self.bonus} free" if self.bonus > 0 else f"{self.minutes} minutes"
+
+
+@dataclass
+class Prices:
+    currency: str
+    packs: list
+    custom_rate: float
+    note: str
+    whatsapp: str
+    telegram: str
+
+
+def _digits(v, n=20) -> str:
+    return "".join(ch for ch in str(v or "") if ch.isdigit())[:n]
+
+
+def _handle(v) -> str:
+    t = "".join(ch for ch in str(v or "") if ch.isalnum() or ch == "_")[:40]
+    return t if len(t) >= 5 else ""
+
+
+def parse_prices(j: dict) -> Prices:
+    p = j.get("prices") if isinstance(j.get("prices"), dict) else {}
+    c = j.get("contact") if isinstance(j.get("contact"), dict) else {}
+    packs = []
+    for x in (p.get("packs") or [])[:8]:
+        if not isinstance(x, dict):
+            continue
+        try:
+            pk = Pack(str(x.get("name") or "Pack")[:40], int(x.get("minutes") or 0), int(x.get("bonus") or 0),
+                      float(x.get("price") or 0))
+        except (TypeError, ValueError):
+            continue
+        if pk.minutes > 0 and pk.price > 0:
+            packs.append(pk)
+    cur = str(p.get("currency") or "NGN").upper()
+    cur = cur if cur.isalpha() and len(cur) == 3 else "NGN"
+    try:
+        rate = max(0.0, float(p.get("customRate") or 0))
+    except (TypeError, ValueError):
+        rate = 0.0
+    return Prices(cur, packs, rate, str(p.get("note") or "")[:300],
+                  _digits(c.get("whatsapp")) or DEFAULT_CONTACT["whatsapp"],
+                  _handle(c.get("telegram")) or DEFAULT_CONTACT["telegram"])
+
+
+def load_prices(root: Optional[Path] = None, timeout: float = 15) -> Prices:
+    """The owner's packs from mirrorcall.site; the last ones seen when the website can't be reached."""
+    f = (root or data_dir()) / PRICES_FILE
+    try:
+        j = _request("/api/prices", timeout=timeout)
+        try:
+            f.write_text(json.dumps({"prices": j.get("prices"), "contact": j.get("contact")}), encoding="utf-8")
+        except OSError:
+            pass
+        return parse_prices(j)
+    except AccountError:
+        try:
+            return parse_prices(json.loads(f.read_text(encoding="utf-8")))
+        except (OSError, ValueError):
+            raise NoAnswer("MirrorCall couldn't load the prices from mirrorcall.site. Check your internet and try again.")
+
+
+SYMBOLS = {"NGN": "\u20a6", "USD": "$", "GBP": "\u00a3", "EUR": "\u20ac", "GHS": "GH\u20b5", "KES": "KSh "}
+
+
+def price_text(amount: float, currency: str) -> str:
+    sym = SYMBOLS.get(currency, currency + " ")
+    return f"{sym}{amount:,.2f}" if amount % 1 else f"{sym}{int(amount):,}"
+
+
+def buy_message(pack: Pack, currency: str, email: str) -> str:
+    return (f"Hello, I'd like to buy the {pack.name} pack ({pack.minutes_label}, {price_text(pack.price, currency)}) "
+            f"for MirrorCall." + (f" My MirrorCall account email is {email}." if email else " My MirrorCall account email is: "))
+
+
+def custom_message(minutes: int, prices: Prices, email: str) -> str:
+    total = price_text(minutes * prices.custom_rate, prices.currency)
+    return (f"Hello, I'd like to buy {minutes} minute{'' if minutes == 1 else 's'} ({total}) for MirrorCall."
+            + (f" My MirrorCall account email is {email}." if email else " My MirrorCall account email is: "))
+
+
+def trial_message(email: str) -> str:
+    return ("Hello, I'd like to test MirrorCall before I buy. Can I get the 2 free test minutes?"
+            + (f" My MirrorCall account email is {email}." if email else " My MirrorCall account email is: "))
+
+
+def whatsapp_url(number: str, text: str) -> str:
+    import urllib.parse
+    return f"https://wa.me/{_digits(number)}?text=" + urllib.parse.quote(text)
+
+
+def telegram_url(handle: str) -> str:
+    return f"https://t.me/{_handle(handle) or DEFAULT_CONTACT['telegram']}"

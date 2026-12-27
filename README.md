@@ -61,6 +61,23 @@ Windows 10 uses a DirectShow camera, which desktop apps see. Details: `camera/RE
 was open before MirrorCall, close and reopen it so it lists the camera. On Windows 11, camera access for
 desktop apps must be on (Settings → Privacy & security → Camera).
 
+## 2c. The website's features in the app (0.8.0)
+
+Everything the studio on mirrorcall.site does, the app does too, on the same account and minutes:
+
+- **Sign in** with your mirrorcall.site email and password (Settings). The owner approves accounts.
+  Minutes are shared with the website and shown on the Dashboard and Live Session.
+- **Buy minutes** (Dashboard, Live Session, Settings): the owner's packs and prices, with **Buy on WhatsApp**
+  and **Buy on Telegram**, custom minutes, and **2 free test minutes** on request. Nothing is paid in the app.
+- **Video quality** (Live Session): Auto, Sharp or Smooth, like the website.
+- **Background** (Twin Studio): My room, Blur my room, a place (8 Virtual Worlds, placed naturally), or my own
+  picture.
+- **Clean view** (Live Session): your look on the full screen. Click or press Esc to go back.
+- **Record a video** (Live Session): records what others see (with the tag), Wide or Tall, with your voice
+  matched to the look. Saved as MP4 in Videos\MirrorCall, up to 10 minutes. Minutes count like a call.
+- If your look is already on in a browser or on another PC, MirrorCall asks before ending it there.
+- On MirrorCall minutes the video service's name is never shown (like the website).
+
 ## 3. Full Look
 
 | Platform | Models | Key | Price (from the platform) |

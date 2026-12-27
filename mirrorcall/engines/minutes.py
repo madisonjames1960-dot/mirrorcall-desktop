@@ -10,10 +10,29 @@ import logging
 import threading
 from typing import Callable, Optional
 
-from .. import account
+from .. import account, look_quality
 from .base import EngineUnavailable
 
 log = logging.getLogger(__name__)
+
+# Set by the app before each Start (the person's choices on the Live Session page).
+OPTIONS = {"quality": "auto", "takeover": True}
+
+
+def neutral(msg: str) -> str:
+    """The same words without the video service's name: people on MirrorCall minutes never see it
+    (like the website studio, where only the owner page names it)."""
+    m = str(msg or "")
+    low = m.lower()
+    if "no credits" in low:
+        return "Your minutes have run out. Message the owner to buy more."
+    if "did not accept this api key" in low:
+        return "The video service didn't accept this session. Please press Start again."
+    import re
+    m = re.sub(r"\s*(Check it|Add credits) at platform\.xmax\.ai\.?", "", m)
+    m = m.replace("Full Look (Xmax)", "Full Look").replace("Xmax's", "The video service's")
+    m = re.sub(r"\bXmax\b", "the video service", m)
+    return m[:1].upper() + m[1:] if m else m
 
 
 class MinutesBackend:
@@ -22,7 +41,11 @@ class MinutesBackend:
                  xmax_factory: Optional[Callable[..., object]] = None, beat_s: float = account.BEAT_S):
         self.ref = ref_jpeg
         self.on_frame, self.on_tick, self.on_state, self.on_error = on_frame, on_tick, on_state, on_error
-        self.session = session_factory(token=token)
+        q = look_quality.choose(OPTIONS.get("quality", "auto"))
+        self.quality = q
+        self.session = session_factory(token=token, quality=q, takeover=bool(OPTIONS.get("takeover", True)))
+        self._watch = look_quality.Watch(q)
+        self._n, self._t, self._seen = 0, None, False
         self._xmax_factory = xmax_factory
         self.beat_s = beat_s
         self.xmax = None
@@ -43,12 +66,29 @@ class MinutesBackend:
             from .xmax import XmaxBackend
             factory = XmaxBackend
         try:
-            self.xmax = factory(self.session.temp_key, self.ref, self.on_frame, self.on_tick, self.on_state,
-                                self.on_error, model=self.session.model)
+            self.xmax = factory(self.session.temp_key, self.ref, self._got_frame, self._got_tick, self.on_state,
+                                lambda m: self.on_error(neutral(m)), model=self.session.model)
             self.xmax.start(timeout)
+        except EngineUnavailable as e:
+            self.close()
+            raise EngineUnavailable(neutral(str(e))) from e
         except Exception:
             self.close()
             raise
+
+    def _got_frame(self, rgb) -> None:
+        self._n += 1
+        self._seen = True
+        self.on_frame(rgb)
+
+    def _got_tick(self, seconds: int) -> None:
+        # once a second: how fast the look comes back, for Auto quality
+        import time
+        now = time.monotonic()
+        if self._seen and self._t is not None and now > self._t:   # only once the look is showing
+            self._watch.feed(self._n / (now - self._t), now)
+        self._t, self._n = now, 0
+        self.on_tick(seconds)
 
     def _beat_loop(self) -> None:
         while not self._stop.wait(self.beat_s):

@@ -11,6 +11,9 @@
 | aiohttp (call server) | Apache 2.0 | |
 | cryptography | Apache 2.0 / BSD | |
 | OBS Studio 32.2.2 (official, unmodified installer, bundled in MirrorCall-Setup) | GPL-2.0 | Installed separately by MirrorCall-Setup only if missing. Source: see "OBS Studio source" below |
+| imageio-ffmpeg 0.8.2 (Record a video) | BSD-2 | Python helper that finds its bundled FFmpeg |
+| FFmpeg 9.0 (`ffmpeg-win-x86_64` from imageio-ffmpeg, unmodified, run as its own program to save videos) | GPL-3.0 (build with libx264) | Not linked into MirrorCall; started as a separate program. Source: https://ffmpeg.org and https://github.com/imageio/imageio-binaries; same source offer as below |
+| Virtual Worlds pictures (`mirrorcall/assets/worlds`, copied from mirrorcall.site at build time) | Unsplash License | Free photos from https://unsplash.com, the same ones the MirrorCall website offers |
 | VB-CABLE (separate install) | Donationware | Free for personal use; check vb-audio.com for commercial terms |
 | Sample face `mirrorcall/assets/sample_face.jpg` | Public domain | NASA portrait of astronaut Eileen Collins (via scikit-image). Used only for tests and the connection tests. |
 
