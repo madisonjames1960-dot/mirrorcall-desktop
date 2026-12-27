@@ -1,9 +1,29 @@
-date: Sat Dec 26 16:25:03 UTC 2026
-cpu: 4 cores,  AMD EPYC 9V45 96-Core Processor
+date: Sun Dec 27 08:06:49 UTC 2026
+cpu: 4 cores, INTEL(R) XEON(R) PLATINUM 8573C
 torch 2.5.1+cpu threads 2
-total 8
-drwxr-xr-x 2 runner runner 4096 Dec 26 16:25 .
-drwxr-xr-x 4 runner runner 4096 Dec 26 16:25 ..
-streaming 40ms rc=1 seconds=2.258762636 audio_s=
-streaming 120ms rc=1 seconds=2.204450887 audio_s=
-streaming 40ms 1-thread rc=1 seconds=2.223776722 audio_s=
+total 6144
+drwxr-xr-x 2 runner runner   4096 Dec 27 08:06 .
+drwxr-xr-x 7 runner runner   4096 Dec 27 08:06 ..
+-rw-r--r-- 1 runner runner 480078 Dec 27 08:06 british_female_1.wav
+-rw-r--r-- 1 runner runner 480078 Dec 27 08:06 british_female_2.wav
+-rw-r--r-- 1 runner runner 480078 Dec 27 08:06 british_male.wav
+-rw-r--r-- 1 runner runner 480078 Dec 27 08:05 indian_male.wav
+-rw-r--r-- 1 runner runner 480078 Dec 27 08:05 nigerian_female_1.wav
+-rw-r--r-- 1 runner runner 480078 Dec 27 08:05 nigerian_female_2.wav
+-rw-r--r-- 1 runner runner 480078 Dec 27 08:05 nigerian_male_1.wav
+-rw-r--r-- 1 runner runner 480078 Dec 27 08:05 nigerian_male_2.wav
+-rw-r--r-- 1 runner runner 480078 Dec 27 08:05 scottish_male.wav
+-rw-r--r-- 1 runner runner 480078 Dec 27 08:04 us_female_1.wav
+-rw-r--r-- 1 runner runner 480078 Dec 27 08:05 us_female_2.wav
+-rw-r--r-- 1 runner runner 480078 Dec 27 08:04 us_male_1.wav
+-rw-r--r-- 1 runner runner 480078 Dec 27 08:04 us_male_2.wav
+nigerian_male_1__as__us_female_1 rc=0 [File] Duration: 15.0s, Elapsed: 7.5s, RTF: 0.499
+nigerian_female_1__as__us_male_1 rc=0 [File] Duration: 15.0s, Elapsed: 7.8s, RTF: 0.521
+nigerian_male_2__as__british_female_2 rc=0 [File] Duration: 15.0s, Elapsed: 7.3s, RTF: 0.485
+us_male_1__as__nigerian_female_2 rc=0 [File] Duration: 15.0s, Elapsed: 7.8s, RTF: 0.517
+us_female_2__as__british_male rc=0 [File] Duration: 15.0s, Elapsed: 7.8s, RTF: 0.518
+british_female_1__as__us_male_2 rc=0 [File] Duration: 15.0s, Elapsed: 7.5s, RTF: 0.501
+scottish_male__as__us_female_1 rc=0 [File] Duration: 15.0s, Elapsed: 7.6s, RTF: 0.504
+indian_male__as__nigerian_female_2 rc=0 [File] Duration: 15.0s, Elapsed: 7.7s, RTF: 0.512
+speed_120ms__nigerian_male_1__as__us_female_1 rc=0 [File] Duration: 15.0s, Elapsed: 3.5s, RTF: 0.232
+speed_40ms_1thread__nigerian_male_1__as__us_female_1 rc=0 [File] Duration: 15.0s, Elapsed: 7.4s, RTF: 0.490
